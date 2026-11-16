@@ -32,7 +32,7 @@ def main():
     a.private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     host = a.private_dir / 'host.private.json'
     token = json.loads(host.read_text())['token'] if host.exists() else secrets.token_urlsafe(48)
-    config = {'enabled': not a.disable, 'token': token, 'port': a.port}
+    config = {'enabled': not a.disable, 'token': token, 'port': a.port, 'transport': 'usb'}
     phone = a.private_dir / 'automation.json'
     private_write(phone, config)
     private_write(host, {'host': '127.0.0.1', 'port': a.port, 'devicePort': a.port,

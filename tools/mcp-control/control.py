@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import socket
+import ssl
+import hashlib
 import sys
 import uuid
 
@@ -19,12 +21,42 @@ class DeviceError(Exception):
 class Device:
     def __init__(self, config):
         self.host = config.get('host', '127.0.0.1')
-        if self.host not in ('127.0.0.1', '::1', 'localhost'):
+        self.transport = config.get('transport', 'usb')
+        if self.transport not in ('usb', 'lan'):
+            raise ValueError('Unknown transport')
+        if self.transport != 'lan' and self.host not in ('127.0.0.1', '::1', 'localhost'):
             raise ValueError('Use a local USB/SSH forward; cleartext LAN endpoints are not supported')
         self.port = int(config.get('port', 18101))
+        if not 1024 <= self.port <= 65535:
+            raise ValueError('Invalid control port')
         self.token = config['token']
         if len(self.token.encode()) < 32:
             raise ValueError('Control token must have at least 32 bytes')
+        self.tls = None
+        if self.transport == 'lan':
+            if not hasattr(ssl.SSLContext, 'set_psk_client_callback'):
+                raise ValueError('LAN TLS pairing requires Python 3.13+ with OpenSSL PSK support')
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            # Authentication is TLS-PSK, not certificates. No unauthenticated cipher is enabled.
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.maximum_version = ssl.TLSVersion.TLSv1_2
+            context.set_ciphers('ECDHE-PSK-CHACHA20-POLY1305')
+            identity = 'sing-box-mcp-v1'
+            key = hashlib.sha256((identity + ':' + self.token).encode()).digest()
+            context.set_psk_client_callback(lambda hint: (identity, key))
+            self.tls = context
+
+    def connect(self):
+        connection = socket.create_connection((self.host, self.port), timeout=10)
+        if self.tls is not None:
+            try:
+                return self.tls.wrap_socket(connection, server_hostname=None)
+            except Exception:
+                connection.close()
+                raise
+        return connection
 
     def call(self, method, params=None):
         request_id = str(uuid.uuid4())
@@ -33,7 +65,7 @@ class Device:
         if len(wire) > MAX_MESSAGE:
             raise ValueError('Request is too large; use chunked file operations')
         try:
-            with socket.create_connection((self.host, self.port), timeout=10) as connection:
+            with self.connect() as connection:
                 connection.settimeout(125)
                 connection.sendall(wire)
                 with connection.makefile('rb') as reader:
@@ -49,7 +81,7 @@ class Device:
             return response['result']
         except (OSError, ValueError, KeyError) as exc:
             # Never include the wire request or token in errors.
-            raise DeviceError('Device transport unavailable or invalid response. Keep sing-box foreground and USB forward running. '
+            raise DeviceError('Device transport unavailable or invalid response. Keep sing-box foreground, MCP Open enabled, and the configured LAN/USB transport available. '
                               'Outcome may be unknown; no automatic retry was performed.') from exc
 
 
@@ -130,7 +162,7 @@ class MCP:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, required=True, help='Private host JSON with token and local forwarded port')
+    parser.add_argument('--config', type=Path, required=True, help='Private pairing JSON exported by the app, or USB host JSON')
     parser.add_argument('mode', choices=['call', 'mcp'])
     parser.add_argument('method', nargs='?')
     parser.add_argument('--params', default='{}', help='JSON or @file; prefer @file for secrets')

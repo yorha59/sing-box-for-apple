@@ -2,48 +2,142 @@
   import Foundation
   import Network
   import Library
+  import Combine
 
-  /// Opt-in, foreground-only command transport. Bound to loopback: use paired USB
-  /// forwarding (or an authenticated SSH tunnel on the host), never an open LAN port.
+  /// Foreground control: legacy loopback USB or explicitly enabled authenticated LAN TLS.
   @MainActor
-  public final class ControlServer {
+  public final class ControlServer: ObservableObject {
     public static let shared = ControlServer()
     private var listener: NWListener?
     private var peers: [UUID: ControlPeer] = [:]
     private var router: ControlRouter?
     private var token = ""
     private var busy = false
+    private weak var environments: ExtensionEnvironments?
+    private var monitor: NWPathMonitor?
+    @Published private(set) var isEnabled = false
+    var lanEnabled: Bool { isEnabled && configuration?.transport == "lan" }
+    @Published private(set) var status = "Closed"
+    @Published private(set) var addresses: [ControlLAN.Address] = []
+    @Published private(set) var errorMessage: String?
+    private var configuration: Configuration?
+    var port: UInt16 { configuration?.port ?? 18101 }
 
-    private struct Configuration: Decodable {
-      let enabled: Bool
-      let token: String
-      let port: UInt16
+    private static var configurationURL: URL {
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("automation.json")
+    }
+
+    func setLANEnabled(_ enabled: Bool) {
+      do {
+        var config =
+          try configuration
+          ?? Configuration(
+            enabled: false, token: ControlLAN.newToken(), port: 18101, transport: "lan")
+        config.enabled = enabled
+        config.transport = "lan"
+        try save(config)
+        stop()
+        if enabled, let environments { start(environments: environments) }
+      } catch { errorMessage = error.localizedDescription }
+    }
+
+    func rotatePairingKey() {
+      do {
+        guard var config = configuration else { return }
+        config.token = try ControlLAN.newToken()
+        try save(config)
+        stop()
+        if let environments { start(environments: environments) }
+      } catch { errorMessage = error.localizedDescription }
+    }
+
+    func pairingConfiguration(host: String) -> String {
+      guard let configuration, lanEnabled else { return "" }
+      let value: [String: Any] = [
+        "transport": "lan", "host": host, "port": port, "token": configuration.token,
+      ]
+      guard
+        let data = try? JSONSerialization.data(
+          withJSONObject: value, options: [.sortedKeys, .prettyPrinted])
+      else { return "" }
+      return String(decoding: data, as: UTF8.self)
+    }
+
+    private func save(_ config: Configuration) throws {
+      let file = Self.configurationURL
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try JSONEncoder().encode(config).write(to: file, options: [.atomic, .completeFileProtection])
+      configuration = config
+      isEnabled = config.enabled
+      errorMessage = nil
+    }
+
+    private struct Configuration: Codable {
+      var enabled: Bool
+      var token: String
+      var port: UInt16
+      var transport: String?
     }
 
     public func start(environments: ExtensionEnvironments) {
+      self.environments = environments
       guard listener == nil else { return }
-      let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("automation.json")
-      guard let data = try? Data(contentsOf: file),
-        let config = try? JSONDecoder().decode(Configuration.self, from: data),
-        config.enabled, config.token.utf8.count >= 32, config.port >= 1024
+      guard let data = try? Data(contentsOf: Self.configurationURL),
+        var config = try? JSONDecoder().decode(Configuration.self, from: data),
+        config.token.utf8.count >= 32, config.port >= 1024
       else { return }
+      // Upgrading a USB-only install never silently opens a LAN listener.
+      if config.transport == nil {
+        config.enabled = false
+        config.transport = "lan"
+        do { try save(config) } catch {
+          errorMessage = error.localizedDescription
+          return
+        }
+      }
+      configuration = config
+      isEnabled = config.enabled
+      guard config.enabled else {
+        status = "Closed"
+        return
+      }
+      errorMessage = nil
       do {
         token = config.token
         if router == nil { router = ControlRouter(environments: environments) }
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(
-          host: "127.0.0.1", port: NWEndpoint.Port(rawValue: config.port)!)
-        let listener = try NWListener(using: parameters)
+        let parameters: NWParameters
+        if lanEnabled {
+          parameters = ControlLAN.parameters(token: config.token)
+        } else {
+          parameters = .tcp
+          parameters.requiredLocalEndpoint = .hostPort(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: config.port)!)
+        }
+        let listener = try NWListener(
+          using: parameters, on: NWEndpoint.Port(rawValue: config.port)!)
+        status = "Starting"
         self.listener = listener
         listener.stateUpdateHandler = { [weak self] state in
           Task { @MainActor in
-            if case .failed = state { self?.stop() }
+            guard let self, self.listener === listener else { return }
+            switch state {
+            case .ready: self.status = self.lanEnabled ? "Listening · TLS" : "USB only"
+            case .waiting(let error):
+              self.status = "Waiting"
+              self.errorMessage = error.localizedDescription
+            case .failed(let error):
+              self.stop()
+              self.errorMessage = error.localizedDescription
+              self.status = "Failed"
+            default: break
+            }
           }
         }
         listener.newConnectionHandler = { [weak self] connection in
           Task { @MainActor in
-            guard let self, self.listener != nil, self.peers.count < 8 else {
+            guard let self, self.listener === listener, self.peers.count < 8 else {
               connection.cancel()
               return
             }
@@ -59,15 +153,37 @@
           }
         }
         listener.start(queue: .main)
+        if lanEnabled {
+          let monitor = NWPathMonitor()
+          self.monitor = monitor
+          monitor.pathUpdateHandler = { [weak self] path in
+            let names = Set(
+              path.availableInterfaces.filter { $0.type == .wifi || $0.type == .wiredEthernet }.map(
+                \.name))
+            Task { @MainActor in
+              guard let self, self.listener === listener else { return }
+              self.addresses = ControlLAN.addresses(interfaces: names)
+            }
+          }
+          monitor.start(queue: .main)
+        }
       } catch {
         // Never log credentials, request arguments, or subscription contents.
         stop()
+        errorMessage = error.localizedDescription
+        status = "Failed"
       }
     }
 
     public func stop() {
+      listener?.stateUpdateHandler = nil
+      listener?.newConnectionHandler = nil
       listener?.cancel()
       listener = nil
+      monitor?.cancel()
+      monitor = nil
+      addresses = []
+      status = lanEnabled ? "Paused · app in background" : "Closed"
       let active = Array(peers.values)
       peers.removeAll()
       active.forEach { $0.close() }
@@ -123,72 +239,4 @@
     }
   }
 
-  @MainActor
-  private final class ControlPeer {
-    let connection: NWConnection
-    let handler: (Data) async -> Data
-    let onClose: () -> Void
-    var buffer = Data()
-    var timeout: Task<Void, Never>?
-    var closed = false
-    static let maxRequestBytes = 8 * 1024 * 1024
-
-    init(
-      connection: NWConnection, handler: @escaping (Data) async -> Data,
-      onClose: @escaping () -> Void
-    ) {
-      self.connection = connection
-      self.handler = handler
-      self.onClose = onClose
-    }
-
-    func start() {
-      connection.start(queue: .main)
-      timeout = Task { [weak self] in
-        try? await Task.sleep(nanoseconds: 120 * NSEC_PER_SEC)
-        guard !Task.isCancelled else { return }
-        self?.close()
-      }
-      receive()
-    }
-
-    func receive() {
-      connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
-        [weak self] data, _, complete, error in
-        Task { @MainActor in
-          guard let self, !self.closed else { return }
-          if let data { self.buffer.append(data) }
-          guard self.buffer.count <= Self.maxRequestBytes else {
-            self.close()
-            return
-          }
-          if let end = self.buffer.firstIndex(of: 10) {
-            let request = Data(self.buffer[..<end])
-            self.buffer.removeAll()
-            var response = await self.handler(request)
-            response.append(10)
-            guard !self.closed else { return }
-            self.connection.send(
-              content: response,
-              completion: .contentProcessed { [weak self] _ in
-                Task { @MainActor in self?.close() }
-              })
-          } else if complete || error != nil {
-            self.close()
-          } else {
-            self.receive()
-          }
-        }
-      }
-    }
-
-    func close() {
-      guard !closed else { return }
-      closed = true
-      timeout?.cancel()
-      timeout = nil
-      connection.cancel()
-      onClose()
-    }
-  }
 #endif

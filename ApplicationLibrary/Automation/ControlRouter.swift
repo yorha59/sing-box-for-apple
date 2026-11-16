@@ -194,7 +194,9 @@
           "vpnStatus": profile?.status.rawValue ?? 0,
           "selectedProfileID": await SharedPreferences.selectedProfileID.get(),
           "control": [
-            "foregroundOnly": true, "loopbackOnly": true,
+            "foregroundOnly": true, "loopbackOnly": !ControlServer.shared.lanEnabled,
+            "transport": ControlServer.shared.lanEnabled ? "lan-tls-psk" : "usb",
+            "addresses": ControlServer.shared.addresses.map { ["host": $0.host, "interface": $0.interface, "endpoint": $0.endpoint(port: ControlServer.shared.port)] },
             "coreTarget": CommandTarget.remoteServer?.displayName ?? "local",
           ],
           "limitations": [

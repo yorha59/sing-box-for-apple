@@ -25,6 +25,10 @@ def main():
         parser.error('Private config permissions must be 0600')
     config = json.loads(args.config.read_text())
     device = Device(config)
+    if config.get('transport') == 'lan':
+        # LAN needs no Xcode, USB, Node.js or device identifier. The user opens the app.
+        return subprocess.call([sys.executable, str(Path(__file__).with_name('control.py')),
+                                '--config', str(args.config)] + (args.arguments or ['mcp']))
     udid = config['udid']
     bundle = config['bundle']
     root = Path(__file__).resolve().parent

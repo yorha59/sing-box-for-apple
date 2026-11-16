@@ -170,6 +170,13 @@ public struct SettingView: View {
         FormView {
             Section {
                 Tabs.app.navigationLink
+                #if os(iOS)
+                    FormNavigationLink {
+                        ControlSettingsView()
+                    } label: {
+                        Label("MCP", systemImage: "network")
+                    }
+                #endif
                 Tabs.core.navigationLink
                 #if !os(tvOS)
                     Tabs.packetTunnel.navigationLink
