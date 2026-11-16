@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct Application: App {
+    @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor private var appDelegate: ApplicationDelegate
     @StateObject private var environments = ExtensionEnvironments()
     @StateObject private var peerStore = TailscaleSSHPeerStore()
@@ -27,6 +28,11 @@ struct Application: App {
                 .environmentObject(tailscaleViewModel)
                 .environmentObject(taildropSendManager)
                 .environmentObject(taildropInbox)
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active { ControlServer.shared.start(environments: environments) }
+                    else if phase == .background { ControlServer.shared.stop() }
+                }
+                .onAppear { ControlServer.shared.start(environments: environments) }
         }
     }
 }

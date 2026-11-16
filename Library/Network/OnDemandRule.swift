@@ -1,7 +1,7 @@
 import Foundation
 import NetworkExtension
 
-public enum OnDemandRuleAction: Int, Codable, CaseIterable, Identifiable {
+public enum OnDemandRuleAction: Int, Codable, Sendable, CaseIterable, Identifiable {
     case connect = 1
     case disconnect = 2
     case evaluateConnection = 3
@@ -38,7 +38,7 @@ public enum OnDemandRuleAction: Int, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum OnDemandRuleInterfaceType: Int, Codable, Identifiable {
+public enum OnDemandRuleInterfaceType: Int, Codable, Sendable, Identifiable {
     case any = 0
     #if os(macOS) || os(tvOS)
         case ethernet = 1
@@ -80,7 +80,7 @@ public enum OnDemandRuleInterfaceType: Int, Codable, Identifiable {
     }
 }
 
-public enum EvaluateConnectionRuleAction: Int, Codable, CaseIterable, Identifiable {
+public enum EvaluateConnectionRuleAction: Int, Codable, Sendable, CaseIterable, Identifiable {
     case connectIfNeeded = 1
     case neverConnect = 2
 
@@ -98,7 +98,7 @@ public enum EvaluateConnectionRuleAction: Int, Codable, CaseIterable, Identifiab
     }
 }
 
-public struct EvaluateConnectionRule: Codable, Identifiable, Hashable {
+public struct EvaluateConnectionRule: Codable, Sendable, Identifiable, Hashable {
     public var id = UUID()
     public var action: EvaluateConnectionRuleAction = .connectIfNeeded
     public var matchDomains: [String] = []
@@ -141,7 +141,7 @@ public struct EvaluateConnectionRule: Codable, Identifiable, Hashable {
     }
 }
 
-public struct OnDemandRule: Codable, Identifiable, Hashable {
+public struct OnDemandRule: Codable, Sendable, Identifiable, Hashable {
     public var id = UUID()
     public var action: OnDemandRuleAction = .connect
     public var interfaceType: OnDemandRuleInterfaceType = .any
