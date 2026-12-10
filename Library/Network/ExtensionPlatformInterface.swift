@@ -414,6 +414,10 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
         true
     }
 
+    public func underAppStore() -> Bool {
+        Variant.underAppStore
+    }
+
     public func includeAllNetworks() -> Bool {
         #if os(tvOS)
             return false
