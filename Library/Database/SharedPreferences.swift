@@ -23,6 +23,7 @@ public enum SharedPreferences {
     public static let selectedProfileID = Preference<Int64>("selected_profile_id", defaultValue: -1)
 
     #if os(iOS)
+        public static let mcpTailnetPort = Preference<Int>("mcp_tailnet_port", defaultValue: 0)
         private static let excludeLocalNetworksByDefault = true
     #elseif os(macOS)
         private static let excludeLocalNetworksByDefault = false

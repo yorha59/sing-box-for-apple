@@ -201,7 +201,7 @@
           ],
           "limitations": [
             "System authorization, camera capture and share-sheet destinations require the user",
-            "Commands return data, not screenshots; app must be foreground",
+            "Start commands in foreground. Only an in-flight diagnostics_capture may finish in background",
             "Debug crash triggers are intentionally not exposed",
           ],
         ] as [String: Any]
@@ -300,6 +300,57 @@
         "mode_set", "Set local routing mode (use dashboard_get.modes for valid values).",
         ["mode": Self.field("string")], required: ["mode"], readOnly: false
       ) { [self] p in try await core { try $0.setClashMode((p["mode"] as! String)) } }
+      register(
+        "diagnostics_capture",
+        "Start in foreground. Sample local VPN connections for 0–20 seconds, including recent history (0–300 seconds). iOS may interrupt background execution.",
+        ["seconds": Self.field("integer"), "lookback": Self.field("integer"),
+         "search": Self.field("string"), "limit": Self.field("integer")]
+      ) { p in
+        let seconds = p["seconds"] as? Int ?? 15
+        let lookback = p["lookback"] as? Int ?? 0
+        guard (0...20).contains(seconds), (0...300).contains(lookback) else {
+          throw ControlError("invalid_params", "seconds must be 0–20 and lookback 0–300")
+        }
+        guard try await ExtensionProfile.load()?.status == .connected else {
+          throw ControlError("vpn_not_connected", "Local VPN must be connected")
+        }
+        let client = CommandClient([.connections], logMaxLines: 0, localOnly: true)
+        client.connectionStateFilter = .all
+        let start = Int64(Date().timeIntervalSince1970 * 1000)
+        let earliest = start - Int64(lookback * 1000)
+        client.connect()
+        defer { client.disconnect() }
+        for _ in 0..<30 {
+          if client.connections != nil { break }
+          try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard client.connections != nil else {
+          throw ControlError("core_unavailable", "Local connection history unavailable")
+        }
+        let query = (p["search"] as? String ?? "").lowercased()
+        let limit = Self.limit(p)
+        var matches: [LibboxConnection] = []
+        var samples: [[String: Any]] = []
+        for tick in 0...seconds {
+          if tick > 0 { try await Task.sleep(nanoseconds: NSEC_PER_SEC) }
+          try Task.checkCancellation()
+          guard client.isConnected else { throw ControlError("core_unavailable", "Local VPN disconnected") }
+          matches = (client.connections ?? []).filter { c in
+            (c.closedAt == 0 || c.closedAt >= earliest)
+              && (query.isEmpty || "\(c.domain) \(c.destination) \(c.outbound) \(c.rule)".lowercased().contains(query))
+          }
+          samples.append(["time": Int64(Date().timeIntervalSince1970 * 1000), "count": matches.count,
+                          "active": matches.filter { $0.closedAt == 0 }.count])
+        }
+        matches.sort { $0.createdAt > $1.createdAt }
+        return ["startedAt": start, "since": earliest, "samples": samples, "total": matches.count,
+                "items": matches.prefix(limit).map { c -> [String: Any] in
+                  ["id": c.id_, "domain": c.domain, "destination": c.destination,
+                   "network": c.network, "outbound": c.outbound, "rule": c.rule,
+                   "createdAt": c.createdAt, "closedAt": c.closedAt, "uplinkTotal": c.uplinkTotal,
+                   "downlinkTotal": c.downlinkTotal]
+                }] as [String: Any]
+      }
       register(
         "connections_list",
         "List/search local connections; state is active, closed or all. Results include routing rule/outbound.",

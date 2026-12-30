@@ -247,7 +247,16 @@ public class ExtensionProfile: ObservableObject {
             ])
         }
 
-        let configContent = try await profile.readAsync()
+        var configContent = try await profile.readAsync()
+        #if os(iOS)
+            let port = await SharedPreferences.mcpTailnetPort.get()
+            if port != 0 {
+                let original = configContent
+                configContent = try await BlockingIO.run {
+                    try MCPTailnet.applying(to: original, port: port)
+                }
+            }
+        #endif
         options["configContent"] = NSString(string: configContent)
 
         #if os(macOS)

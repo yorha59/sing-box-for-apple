@@ -3,6 +3,7 @@
   import Network
   import Library
   import Combine
+  import UIKit
 
   /// Foreground control: legacy loopback USB or explicitly enabled authenticated LAN TLS.
   @MainActor
@@ -13,6 +14,10 @@
     private var router: ControlRouter?
     private var token = ""
     private var busy = false
+    private var capturePeer: UUID?
+    private var captureTask: Task<Any, Error>?
+    private var backgroundID: UIBackgroundTaskIdentifier = .invalid
+    private var inBackground = false
     private weak var environments: ExtensionEnvironments?
     private var monitor: NWPathMonitor?
     @Published private(set) var isEnabled = false
@@ -82,8 +87,12 @@
     }
 
     public func start(environments: ExtensionEnvironments) {
+      inBackground = false
       self.environments = environments
-      guard listener == nil else { return }
+      guard listener == nil else {
+        if status == "Finishing capture" { status = lanEnabled ? "Listening · TLS" : "USB only" }
+        return
+      }
       guard let data = try? Data(contentsOf: Self.configurationURL),
         var config = try? JSONDecoder().decode(Configuration.self, from: data),
         config.token.utf8.count >= 32, config.port >= 1024
@@ -137,16 +146,17 @@
         }
         listener.newConnectionHandler = { [weak self] connection in
           Task { @MainActor in
-            guard let self, self.listener === listener, self.peers.count < 8 else {
+            guard let self, self.listener === listener, !self.inBackground, self.peers.count < 8 else {
               connection.cancel()
               return
             }
             let id = UUID()
             let peer = ControlPeer(connection: connection) { [weak self] data in
               guard let self else { return Data() }
-              return await self.process(data)
+              return await self.process(data, peer: id)
             } onClose: { [weak self] in
               self?.peers.removeValue(forKey: id)
+              self?.finishCapture(id)
             }
             self.peers[id] = peer
             peer.start()
@@ -175,11 +185,51 @@
       }
     }
 
+    // Only finish a request authenticated before the scene left the foreground.
+    // No new commands, including diagnostics, may start while backgrounded.
+    public func enterBackground() {
+      inBackground = true
+      guard let id = capturePeer, backgroundID != .invalid else { stop(); return }
+      status = "Finishing capture"
+      for (other, peer) in Array(peers) where other != id { peer.close() }
+      router?.suspend()
+    }
+
+    private func finishCapture(_ id: UUID) {
+      guard capturePeer == id else { return }
+      capturePeer = nil
+      captureTask?.cancel()
+      captureTask = nil
+      let task = backgroundID
+      backgroundID = .invalid
+      if inBackground, listener != nil { stop() }
+      if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+    }
+
+    private func capture(_ id: UUID, router: ControlRouter, params: [String: Any]) async throws -> Any {
+      guard capturePeer == nil else { throw ControlError("busy", "Capture response in progress") }
+      capturePeer = id
+      backgroundID = UIApplication.shared.beginBackgroundTask(withName: "MCP connection capture") { [weak self] in
+        self?.finishCapture(id)
+      }
+      let task = Task { try await router.call("diagnostics_capture", params) }
+      captureTask = task
+      defer {
+        // Give the client time to receive its final TLS response, even if it never closes.
+        Task { [weak self] in
+          try? await Task.sleep(nanoseconds: 3 * NSEC_PER_SEC)
+          self?.finishCapture(id)
+        }
+      }
+      return try await task.value
+    }
+
     public func stop() {
       listener?.stateUpdateHandler = nil
       listener?.newConnectionHandler = nil
       listener?.cancel()
       listener = nil
+      if let id = capturePeer { finishCapture(id) }
       monitor?.cancel()
       monitor = nil
       addresses = []
@@ -191,7 +241,7 @@
       token = ""
     }
 
-    private func process(_ data: Data) async -> Data {
+    private func process(_ data: Data, peer: UUID) async -> Data {
       var id: Any = NSNull()
       do {
         guard let request = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -204,7 +254,7 @@
         else {
           throw ControlError("unauthorized", "Invalid control token")
         }
-        guard !busy else {
+        guard !inBackground, !busy else {
           throw ControlError("busy", "Another command is in progress; no action was taken")
         }
         guard let method = request["method"] as? String, let router else {
@@ -216,7 +266,12 @@
         let params = request["params"] as? [String: Any] ?? [:]
         busy = true
         defer { busy = false }
-        let result = try await router.call(method, params)
+        let result: Any
+        if method == "diagnostics_capture" {
+          result = try await capture(peer, router: router, params: params)
+        } else {
+          result = try await router.call(method, params)
+        }
         return try JSONSerialization.data(
           withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result],
           options: [.sortedKeys, .fragmentsAllowed])

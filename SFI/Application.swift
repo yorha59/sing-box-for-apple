@@ -30,7 +30,7 @@ struct Application: App {
                 .environmentObject(taildropInbox)
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { ControlServer.shared.start(environments: environments) }
-                    else if phase == .background { ControlServer.shared.stop() }
+                    else if phase == .background { ControlServer.shared.enterBackground() }
                 }
                 .onAppear { ControlServer.shared.start(environments: environments) }
         }

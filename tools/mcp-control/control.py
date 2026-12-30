@@ -117,7 +117,7 @@ class MCP:
                     'capabilities': {'tools': {'listChanged': False}},
                     'serverInfo': {'name': 'sing-box-ios-control', 'version': '0.1.0'},
                     'instructions': 'Controls local sing-box app business operations directly, not UI automation. '
-                                    'App must be foreground. Never automatically retry a mutating tool after a transport error. '
+                                    'Start commands in foreground. diagnostics_capture can finish after switching apps if iOS allows. Never automatically retry a mutating tool after a transport error. '
                                     'Export reports before deletion. Subscription/configuration results contain secrets.'}
             elif method == 'ping':
                 response['result'] = {}
