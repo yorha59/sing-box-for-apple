@@ -48,3 +48,68 @@ For the physical smoke test, unlock the device, start WDA with a local forward o
 ```sh
 python3 check_background.py --config "$PRIVATE_DIR/host.private.json" --wda-port 18121
 ```
+
+## Optional WDA forwarding for a device test
+
+This creates a local snapshot of the current profile on a Build 18 phone. The
+snapshot contains the original credentials. It does not modify or refresh the
+subscription. Keep the phone's original profile for normal use.
+
+Use a trusted Mac with Swift, Tailscale and the paired Python client. In
+sing-box, keep the original profile active and the paired MCP listener in the
+foreground. In this directory, run
+
+```sh
+python3 install_wda_profile.py --config "$PRIVATE_DIR/host.private.json"
+```
+
+The installer uses the Mac's current Tailscale IPv4 address. It asks the phone
+to validate and store a separate local profile, then checks the stored content.
+The rule accepts TCP from that single /32 to the node's loopback port 8100.
+The existing MCP forwarding rule and catch-all rejection remain in place.
+The normal built-in endpoint does not enable WDA by default.
+
+1. Note the original profile and built-in Tailscale setting. Turn off the
+   built-in toggle **before** selecting the local test profile. The snapshot
+   supplies the same endpoint, tag and login state. Enabling both would
+   duplicate the endpoint.
+2. Stop the tunnel, select **MCP + WDA (local)** and start the tunnel.
+3. Install a signed WebDriverAgentRunner using Xcode. Set the runner
+   scheme's `USE_IP=127.0.0.1 USE_PORT=8100` and confirm the loopback
+   address in the server log. Approve UI Automation on the device.
+   Stop the Xcode test and use the independent launch below while on
+   Wi-Fi or USB. Verify port 8100 is unavailable on the phone's LAN IP.
+   WDA has no application-level authentication. Only run it during testing.
+4. Verify `/status` and an actual WDA session using the phone's Tailscale
+   IPv4 address. Check that a non-allowed path fails. Keep the runner alive.
+   This route does not launch XCTest or forward Xcode device services.
+5. For a cellular test, disconnect Wi-Fi while the tunnel stays up. Verify
+   that the LAN address disappears, then issue a fresh WDA command via
+   Tailscale. Restore Wi-Fi before ending the session.
+6. To remove forwarding, stop the tunnel, switch to the original profile,
+   restore its built-in toggle and start the tunnel. Stop the WDA runner.
+   Turning off MCP Open alone does not revoke the separate WDA route.
+   Regenerate the snapshot if the allowed Mac IP or the subscription changes.
+
+### Independent launch on iOS 27.3 with Xcode 27.3
+
+A Wi-Fi `xcodebuild test` session lost its WDA listener shortly after the
+phone switched to cellular. Launching the installed runner with
+`--no-activate` kept it available after both the launcher and the Wi-Fi
+connection were gone. This was tested with the Appium WDA runner on an
+unlocked iPhone. Use the installed runner's full bundle identifier
+(ending in `.xctrunner`) and the paired device identifier.
+
+```sh
+test -n "$DEVICE" && test -n "$WDA_BUNDLE" || exit 1
+env_json=$(python3 -c 'import json,sys; print(json.dumps(dict(USE_IP="127.0.0.1", USE_PORT="8100", WDA_PRODUCT_BUNDLE_IDENTIFIER=sys.argv[1])))' "$WDA_BUNDLE")
+xcrun devicectl device process launch --device "$DEVICE" --no-activate \
+  --terminate-existing --environment-variables "$env_json" "$WDA_BUNDLE"
+```
+
+With sing-box in the foreground and the Tailscale IPv4 pairing file, the same
+background check can run without a USB or local port forward.
+
+```sh
+python3 check_background.py --config "$PRIVATE_DIR/host.private.json" --wda-tailnet
+```

@@ -6,7 +6,7 @@ public enum MCPTailnet {
     public static let tag = "ios-mcp-tailnet"
     private static let local = "ios-mcp-loopback"
 
-    static func applying(to content: String, port: Int) throws -> String {
+    static func applying(to content: String, port: Int, wdaPeer: String? = nil) throws -> String {
         guard port != 0 else { return content }
         typealias Object = [String: Any]
         guard (1024...65535).contains(port),
@@ -29,11 +29,25 @@ public enum MCPTailnet {
         outbounds.append(["type": "direct", "tag": local])
         // Endpoint.NewConnectionEx translates the node's own IPs to loopback.
         // Never let other incoming flows fall through to subscription rules.
-        rules.insert(contentsOf: [
+        var access: [Object] = [
             ["inbound": tag, "network": "tcp", "ip_cidr": ["127.0.0.1/32", "::1/128"],
              "port": port, "action": "route", "outbound": local],
-            ["inbound": tag, "action": "reject"],
-        ], at: 0)
+        ]
+        // WDA has no authentication. Only one tailnet IPv4 peer may reach it.
+        if let peer = wdaPeer {
+            let octets = peer.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+            guard port != 8100, octets.count == 4, octets.map(String.init).joined(separator: ".") == peer,
+                  octets[0] == 100, (64 ... 127).contains(octets[1])
+            else {
+                throw NSError(domain: "MCPTailnet", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Expected a single Tailscale IPv4 peer and a separate MCP port",
+                ])
+            }
+            access.append(["inbound": tag, "network": "tcp", "source_ip_cidr": [peer + "/32"],
+                           "ip_cidr": ["127.0.0.1/32"], "port": 8100, "action": "route", "outbound": local])
+        }
+        access.append(["inbound": tag, "action": "reject"])
+        rules.insert(contentsOf: access, at: 0)
         route["rules"] = rules
         config["route"] = route
         config["endpoints"] = endpoints

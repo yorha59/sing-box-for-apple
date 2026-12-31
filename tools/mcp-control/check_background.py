@@ -3,6 +3,7 @@ No VPN changes, UI screenshots or connection details are exported.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import ipaddress
 import json
 from pathlib import Path
 import time
@@ -37,6 +38,10 @@ def verify(call, wda, bundle):
                 running.result()
                 raise RuntimeError('Capture finished before switching apps')
             wda('POST', '/wda/homescreen', {})
+            # SpringBoard transitions can return before the active app changes.
+            deadline = time.monotonic() + 4
+            while active() == bundle and not running.done() and time.monotonic() < deadline:
+                time.sleep(0.2)
             if active() == bundle or running.done():
                 raise RuntimeError('Could not verify background transition during capture')
             try:
@@ -65,19 +70,35 @@ def verify(call, wda, bundle):
             wda('DELETE', base)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--wda-port', type=int, default=18121)
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument('--wda-port', type=int, default=18121)
+    transport.add_argument('--wda-tailnet', action='store_true',
+                           help='Use port 8100 on the paired Tailscale IPv4 address')
     parser.add_argument('--bundle', default='dev.ladder.singbox.ipv6test')
     args = parser.parse_args()
     if args.config.stat().st_mode & 0o077:
         parser.error('Use chmod 600 on the pairing file')
     device = Device(json.loads(args.config.read_text()))
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    base_url = f'http://127.0.0.1:{args.wda_port}'
+    if args.wda_tailnet:
+        if device.transport != 'lan' or ipaddress.ip_address(device.host) not in ipaddress.ip_network('100.64.0.0/10'):
+            parser.error('Use the private pairing file with the phone’s Tailscale IPv4 address')
+        # Check paired MCP identity before sending WDA commands to this address.
+        if device.call('app_status')['control']['coreTarget'] != 'local':
+            parser.error('Select the local core')
+        base_url = f'http://{device.host}:8100'
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def wda(method, path, data=None):
-        req = urllib.request.Request('http://127.0.0.1:%d%s' % (args.wda_port, path),
+        req = urllib.request.Request(base_url + path,
                                      data=json.dumps(data).encode() if data is not None else None,
                                      headers={'Content-Type': 'application/json'}, method=method)
         with opener.open(req, timeout=20) as response:
