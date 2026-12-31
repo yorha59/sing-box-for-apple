@@ -11,9 +11,35 @@ python3 control.py --config "$PRIVATE_DIR/host.private.json" call app_status
 python3 control.py --config "$PRIVATE_DIR/host.private.json" call dashboard_get
 ```
 
-The generated MCP configuration uses the existing LAN TLS transport over the node's tailnet IP. The dedicated node has its own login state. Only TCP to the loopback MCP port passes its sing-box routing rules. The original subscription is unchanged. MCP Open also enables paired LAN access. Switching to another app pauses the listener. To inspect a connection, reproduce the problem, return to sing-box, then read the available logs.
+The generated MCP configuration uses the existing LAN TLS transport over the node's tailnet IP. The dedicated node has its own login state. With the manual toggle, only TCP to the loopback MCP port passes its sing-box routing rules. The original subscription is unchanged. MCP Open also enables paired LAN access. Switching to another app pauses the listener. To inspect a connection, reproduce the problem, return to sing-box, then read the available logs.
 
 Turning off MCP Open closes the listener immediately. To remove the dedicated endpoint from the running tunnel, disable 内置 Tailscale and restart the tunnel in sing-box. Log out of the dedicated node before disabling it if you want to clear its login.
+
+## Use one remote subscription on custom iOS builds
+
+Keep the original remote profile selected and enable MCP Open. In Settings → MCP, tap **使用远程规则**.
+Review the subscription, MCP permission and individual WDA peers, then tap **确认启用**.
+Restart the sing-box tunnel. Sign in to the dedicated Tailscale node if necessary.
+No local profile or separate Tailscale VPN is needed.
+
+The custom iOS tunnel fetches the same-origin HTTPS policy at startup, on a configuration
+reload, and on a subscription refresh, including when the profile bytes are unchanged.
+The subscription must use `https://<host>/<token>/singbox` without a query or fragment.
+A policy-only refresh reconfigures the tunnel only when the effective rules change.
+The stored subscription and start snapshot contain the original profile.
+Only the remote subscription you approved can use the saved authorization.
+No policy request is made by the manual switch alone, desktop builds or other clients.
+
+The policy controls the embedded node, MCP routing and an optional list of individual
+Tailscale IPv4 peers for WDA. The client intersects the remote list with the approved list.
+Approve again to add a new peer or expand permissions. A removed peer loses access
+on the next refresh. A failed policy fetch disables the extra endpoint for that refresh.
+The base subscription remains usable. Disable **内置 Tailscale** and restart to revoke
+the grant. Turning off MCP Open stops only the MCP listener.
+
+WDA has no sign-in. Launch a signed runner only for a test, bind it to
+`127.0.0.1:8100`, verify that the LAN address refuses connections, then run the
+tailnet check below. Stop the runner when finished. The policy does not start it.
 
 ## Local verification
 
@@ -24,6 +50,9 @@ work=$(mktemp -d)
 swiftc ../../Library/Network/MCPTailnet.swift tests/Tailnet.swift -o "$work/test"
 "$work/test" > "$work/config.json"
 sing-box check -c "$work/config.json"
+swiftc ../../Library/Network/{MCPTailnet,TailnetRules}.swift tests/RemoteTailnet.swift -o "$work/remote"
+"$work/remote" > "$work/remote.json"
+sing-box check -c "$work/remote.json"
 python3 -m unittest test_control test_lan
 ```
 
@@ -49,7 +78,7 @@ For the physical smoke test, unlock the device, start WDA with a local forward o
 python3 check_background.py --config "$PRIVATE_DIR/host.private.json" --wda-port 18121
 ```
 
-## Optional WDA forwarding for a device test
+## Legacy local test profile for builds without remote rules
 
 This creates a local snapshot of the current profile on a Build 18 phone. The
 snapshot contains the original credentials. It does not modify or refresh the

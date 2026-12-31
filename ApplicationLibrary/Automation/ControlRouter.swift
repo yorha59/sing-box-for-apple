@@ -35,7 +35,6 @@
     var jobs: [String: ControlJob] = [:]
     var sshSessions: [String: ControlSSH] = [:]
     var commands: [String: Command] = [:]
-    var connected = false
 
     struct Command {
       let description: String
@@ -67,7 +66,6 @@
       files.removeAll()
       Task.detached { for file in temporaryFiles { try? FileManager.default.removeItem(at: file) } }
       client.disconnect()
-      connected = false
       stun.cancel()
       quality.cancel()
       tailscale.cancel()
@@ -161,10 +159,11 @@
       guard CommandTarget.isRemote || localConnected else {
         throw ControlError("vpn_not_connected", "VPN must be connected or a remote target selected")
       }
-      if !connected {
-        client.connect()
-        connected = true
+      // A tunnel restart drops the command channel and its old status stream.
+      if !client.isConnected && tailscale.isSubscribed {
+        tailscale.cancel()
       }
+      client.connect()
       for _ in 0..<30 {
         if client.isConnected { return }
         try await Task.sleep(nanoseconds: 100_000_000)
@@ -223,7 +222,10 @@
           switch action {
           case "start": try await profile.start()
           case "stop": try await profile.stop()
-          case "restart": try await profile.restart()
+          case "restart":
+            // This short-lived profile must observe disconnect before restart can start it again.
+            profile.register()
+            try await profile.restart()
           default: try await profile.reloadService()
           }
         }

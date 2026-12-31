@@ -23,6 +23,9 @@ def verify(call, wda, bundle):
 
     try:
         activate()
+        deadline = time.monotonic() + 5
+        while active() != bundle and time.monotonic() < deadline:
+            time.sleep(.25)
         if active() != bundle:
             raise RuntimeError('sing-box is not foreground')
         status = call('app_status')

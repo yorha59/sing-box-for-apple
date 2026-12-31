@@ -210,7 +210,16 @@ public class ExtensionProfile {
         if isMock {
             return
         }
-        let options = try await prepareStartOptions()
+        try await sendOptions(prepareStartOptions())
+    }
+
+    #if os(iOS)
+        func refreshTailnet(profileID: Int64) async throws {
+            try await sendOptions(["refreshTailnetProfileID": NSNumber(value: profileID)])
+        }
+    #endif
+
+    private func sendOptions(_ options: [String: NSObject]) async throws {
         let data = try ExtensionStartOptions.encode(options)
         guard let session = connection as? NETunnelProviderSession else {
             throw NSError(domain: "ExtensionStartOptions", code: -1, userInfo: [
@@ -247,16 +256,7 @@ public class ExtensionProfile {
             ])
         }
 
-        var configContent = try await profile.readAsync()
-        #if os(iOS)
-            let port = await SharedPreferences.mcpTailnetPort.get()
-            if port != 0 {
-                let original = configContent
-                configContent = try await BlockingIO.run {
-                    try MCPTailnet.applying(to: original, port: port)
-                }
-            }
-        #endif
+        let configContent = try await profile.readAsync()
         options["configContent"] = NSString(string: configContent)
         options["profileID"] = NSNumber(value: profileID)
 

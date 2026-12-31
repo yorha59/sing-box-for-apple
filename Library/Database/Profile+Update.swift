@@ -20,12 +20,15 @@ public extension Profile {
             lastUpdated = Date()
         }
         try await ProfileManager.update(self)
-        do {
-            let oldContent = try await readAsync()
-            if oldContent == remoteContent {
-                return
-            }
-        } catch {}
+        if let oldContent = try? await readAsync(), oldContent == remoteContent {
+            #if os(iOS)
+                if let id, await TailnetRules.hasGrant(), await SharedPreferences.selectedProfileID.get() == id,
+                   let tunnel = try? await ExtensionProfile.load(), await tunnel.status == .connected {
+                    try await tunnel.refreshTailnet(profileID: id)
+                }
+            #endif
+            return
+        }
         try await writeAsync(remoteContent)
         try await onProfileUpdated()
     }
