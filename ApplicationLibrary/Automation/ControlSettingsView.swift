@@ -138,7 +138,10 @@
       let wda = rules.wdaPeers.isEmpty
         ? "不允许 WDA 转发。"
         : "允许以下 Mac 通过 WDA 控制本机\n\(rules.wdaPeers.joined(separator: "\n"))\nWDA 无身份认证，仅授权可信的 Mac。"
-      return "\(name) · \(mcp)\n\(wda)\n\n确认后将开启内置 Tailscale。重启 sing-box 隧道后生效。"
+      let subnets = rules.subnetRoutes.isEmpty ? ""
+        : "\n允许通过 Tailscale 访问远端子网（TCP/UDP）\n" + rules.subnetRoutes.joined(separator: "、")
+      let nodes = rules.routePeers ? "\n允许访问已知 Tailscale 节点（TCP/UDP）。" : ""
+      return "\(name) · \(mcp)\n\(wda)\(subnets)\(nodes)\n\n确认后将开启内置 Tailscale。重启 sing-box 隧道后生效。"
     }
 
     private func setTailnet(_ enabled: Bool, rules: TailnetRules.Preview? = nil) {

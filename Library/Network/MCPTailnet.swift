@@ -14,8 +14,53 @@ public enum MCPTailnet {
         let port: Int
         let mcp: Bool
         let wdaPeers: [String]
+        let subnetRoutes: [String]
+        let routePeers: Bool
+
+        init(port: Int, mcp: Bool, wdaPeers: [String], subnetRoutes: [String] = [], routePeers: Bool = false) {
+            self.port = port
+            self.mcp = mcp
+            self.wdaPeers = wdaPeers
+            self.subnetRoutes = subnetRoutes
+            self.routePeers = routePeers
+        }
 
         static let disabled = Plan(port: 0, mcp: false, wdaPeers: [])
+    }
+
+    private typealias Object = [String: Any]
+
+    // Match only traffic from the device. Traffic arriving from Tailscale still
+    // terminates at the inbound allow list and final reject below.
+    private static func deviceRoutes(_ plan: Plan, inbounds: [Object]) -> [Object] {
+        let tunnels = inbounds.compactMap { inbound -> String? in
+            guard inbound["type"] as? String == "tun", let name = inbound["tag"] as? String,
+                  !name.isEmpty else { return nil }
+            return name
+        }
+        guard !tunnels.isEmpty else { return [] }
+
+        func route(_ destinations: [String], excludingLocal subnet: String? = nil) -> Object {
+            var conditions: [Object] = [
+                ["inbound": tunnels, "network": ["tcp", "udp"], "ip_cidr": destinations, "preferred_by": [tag]],
+                // Preserve the subscription's DNS interception.
+                ["port": 53, "invert": true],
+            ]
+            if let subnet {
+                // Evaluate on each new flow so Wi-Fi and cellular can switch
+                // without restarting the tunnel. Prefer the local LAN on overlap.
+                conditions.append(["default_interface_address": [subnet], "invert": true])
+            }
+            return ["type": "logical", "mode": "and", "rules": conditions, "action": "route", "outbound": tag]
+        }
+
+        var result = plan.subnetRoutes.map { route([$0], excludingLocal: $0) }
+        if plan.routePeers {
+            // The address ranges alone are insufficient: preferred_by also
+            // requires a current route to a non-self peer.
+            result.append(route(["100.64.0.0/10", "fd7a:115c:a1e0::/48"]))
+        }
+        return result
     }
 
     static func validPeers(_ peers: [String]) -> Bool {
@@ -34,7 +79,6 @@ public enum MCPTailnet {
                 NSLocalizedDescriptionKey: "Expected individual Tailscale IPv4 peers and a separate MCP port",
             ])
         }
-        typealias Object = [String: Any]
         guard (1024...65535).contains(port),
               var config = try JSONSerialization.jsonObject(with: Data(content.utf8), options: .json5Allowed) as? Object,
               var endpoints = (config["endpoints"] ?? [Object]()) as? [Object],
@@ -51,7 +95,12 @@ public enum MCPTailnet {
         }) else {
             throw NSError(domain: "MCPTailnet", code: 2, userInfo: [NSLocalizedDescriptionKey: "MCP Tailscale tag or state directory already in use"])
         }
-        endpoints.append(["type": "tailscale", "tag": tag, "state_directory": tag])
+        let routes = deviceRoutes(plan, inbounds: inbounds)
+        var endpoint: Object = ["type": "tailscale", "tag": tag, "state_directory": tag]
+        if !plan.subnetRoutes.isEmpty, !routes.isEmpty {
+            endpoint["accept_routes"] = true
+        }
+        endpoints.append(endpoint)
         outbounds.append(["type": "direct", "tag": local])
         // Endpoint.NewConnectionEx translates the node's own IPs to loopback.
         // Never let other incoming flows fall through to subscription rules.
@@ -66,6 +115,7 @@ public enum MCPTailnet {
                            "ip_cidr": ["127.0.0.1/32"], "port": 8100, "action": "route", "outbound": local])
         }
         access.append(["inbound": tag, "action": "reject"])
+        access.append(contentsOf: routes)
         rules.insert(contentsOf: access, at: 0)
         route["rules"] = rules
         config["route"] = route

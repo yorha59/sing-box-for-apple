@@ -18,7 +18,8 @@ Turning off MCP Open closes the listener immediately. To remove the dedicated en
 ## Use one remote subscription on custom iOS builds
 
 Keep the original remote profile selected and enable MCP Open. In Settings → MCP, tap **使用远程规则**.
-Review the subscription, MCP permission and individual WDA peers, then tap **确认启用**.
+Review the subscription, MCP permission, individual WDA peers, remote subnets
+and peer routing, then tap **确认启用**.
 Restart the sing-box tunnel. Sign in to the dedicated Tailscale node if necessary.
 No local profile or separate Tailscale VPN is needed.
 
@@ -37,6 +38,19 @@ on the next refresh. A failed policy fetch disables the extra endpoint for that 
 The base subscription remains usable. Disable **内置 Tailscale** and restart to revoke
 the grant. Turning off MCP Open stops only the MCP listener.
 
+Existing grants continue to fetch `ios-tailnet-v1.json` until the user approves
+the new preview. Version 2 adds `subnetRoutes` and `routePeers` to the same policy.
+The client accepts up to eight canonical, non-overlapping private IPv4 prefixes.
+It routes only approved prefixes still listed by the server. The peer switch
+separately enables outbound connections to known Tailscale peers.
+
+These routes apply to TCP and UDP from named TUN inbounds. They require an
+active route in the embedded Tailscale node. A remote subnet also needs an
+approved subnet router and a tailnet policy that permits the requested traffic.
+An overlapping local interface skips that subnet rule. Port 53 stays under
+the subscription's DNS policy. The original subscription handles unmatched
+traffic. These outbound routes grant no additional inbound access.
+
 WDA has no sign-in. Launch a signed runner only for a test, bind it to
 `127.0.0.1:8100`, verify that the LAN address refuses connections, then run the
 tailnet check below. Stop the runner when finished. The policy does not start it.
@@ -53,6 +67,11 @@ sing-box check -c "$work/config.json"
 swiftc ../../Library/Network/{MCPTailnet,TailnetRules}.swift tests/RemoteTailnet.swift -o "$work/remote"
 "$work/remote" > "$work/remote.json"
 sing-box check -c "$work/remote.json"
+swiftc ../../Library/Network/{MCPTailnet,TailnetRules}.swift tests/SubnetConsent.swift -o "$work/consent"
+"$work/consent"
+swiftc ../../Library/Network/MCPTailnet.swift tests/TailnetRoutes.swift -o "$work/routes"
+"$work/routes" > "$work/routes.json"
+sing-box check -c "$work/routes.json"
 python3 -m unittest test_control test_lan
 ```
 
