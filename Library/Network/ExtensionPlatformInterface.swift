@@ -349,7 +349,14 @@ public final class ExtensionPlatformInterface: PlatformInterface, CommandServerH
         if path.status == .unsatisfied {
             return []
         }
-        return path.availableInterfaces.map { it in
+        let interfaces = path.availableInterfaces
+        return interfaces.map { it in
+            #if os(iOS)
+                // NWPath describes the default interface only. A tunnel must not suppress its own routes.
+                let reportsPathCapabilities = path.status == .satisfied && it.index == interfaces.first?.index && !it.name.hasPrefix("utun")
+            #else
+                let reportsPathCapabilities = false
+            #endif
             let type: Int32
             switch it.type {
             case .wifi:
@@ -371,7 +378,9 @@ public final class ExtensionPlatformInterface: PlatformInterface, CommandServerH
                 dnsServer: [],
                 dnsSearchDomain: [],
                 gateway: [],
-                metered: false
+                metered: false,
+                iPv6RouteUnavailable: reportsPathCapabilities && !path.supportsIPv6,
+                iPv4RouteUnavailable: reportsPathCapabilities && !path.supportsIPv4
             )
         }
     }

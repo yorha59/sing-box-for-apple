@@ -15,6 +15,15 @@ extension SharedPreferences {
             self.defaultValue = defaultValue
         }
 
+        /// Automation callers need storage failures to propagate instead of a log-only result.
+        public nonisolated func readValue() async throws -> T {
+            try await SharedPreferences.read(name) ?? defaultValue
+        }
+
+        public nonisolated func writeValue(_ value: T?) async throws {
+            try await SharedPreferences.write(name, value)
+        }
+
         public nonisolated func get() async -> T {
             do {
                 return try await SharedPreferences.read(name) ?? defaultValue

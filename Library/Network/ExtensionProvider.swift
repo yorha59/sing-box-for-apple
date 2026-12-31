@@ -64,6 +64,8 @@ open class ExtensionProvider: NEPacketTunnelProvider {
 
     public var overridePreferences: OverridePreferences?
     #if os(iOS)
+        // Only the raw subscription is persisted. All starts and reloads apply the plan in memory.
+        private var tailnetPlan = MCPTailnet.Plan.disabled
         private var screenStateObserver: ScreenStateObserver?
     #endif
     #if os(iOS) || os(tvOS)
@@ -207,6 +209,9 @@ open class ExtensionProvider: NEPacketTunnelProvider {
         startOptionsURL = URL(fileURLWithPath: basePath).appendingPathComponent(ExtensionStartOptions.snapshotFileName)
 
         let effectiveOptions = try await resolveStartOptions(startOptions)
+        #if os(iOS)
+            tailnetPlan = await TailnetRules.resolve((effectiveOptions["profileID"] as? NSNumber)?.int64Value)
+        #endif
         try applyStartOptions(effectiveOptions)
         if effectiveOptions["configContent"] == nil {
             throw ExtensionStartupError("(packet-tunnel) error: missing configContent in tunnel options")
@@ -326,10 +331,15 @@ open class ExtensionProvider: NEPacketTunnelProvider {
         guard let commandServer else {
             throw ExtensionStartupError("(packet-tunnel) error: command server stopped")
         }
-        guard let configContent = tunnelOptions?["configContent"] as? String else {
+        guard let content = tunnelOptions?["configContent"] as? String else {
             throw ExtensionStartupError("(packet-tunnel) error: missing configContent in tunnel options")
         }
 
+        #if os(iOS)
+            let configContent = try MCPTailnet.applying(to: content, plan: tailnetPlan)
+        #else
+            let configContent = content
+        #endif
         do {
             try commandServer.startOrReloadService(configContent, OverrideOptions(autoRedirect: false, includePackage: [], excludePackage: []))
         } catch {
@@ -392,7 +402,24 @@ open class ExtensionProvider: NEPacketTunnelProvider {
         }
     }
 
+    #if os(iOS)
+        func refreshTailnet(profileID: Int64, isCurrent: @escaping () -> Bool) async throws {
+            let plan = await TailnetRules.resolve(profileID)
+            try await runOnServiceQueue { [self] in
+                guard !serviceStopped, isCurrent(), (tunnelOptions?["profileID"] as? NSNumber)?.int64Value == profileID else {
+                    throw CancellationError()
+                }
+                guard plan != tailnetPlan else { return }
+                tailnetPlan = plan
+                try reloadServiceLocked()
+            }
+        }
+    #endif
+
     func reloadService(configContent: String, profileID: Int64, isCurrent: @escaping () -> Bool) async throws {
+        #if os(iOS)
+            let plan = await TailnetRules.resolve(profileID)
+        #endif
         try await runOnServiceQueue { [self] in
             guard !serviceStopped, isCurrent(), var options = tunnelOptions, (options["profileID"] as? NSNumber)?.int64Value == profileID else {
                 throw CancellationError()
@@ -400,6 +427,9 @@ open class ExtensionProvider: NEPacketTunnelProvider {
             options["configContent"] = NSString(string: configContent)
             try persistStartOptions(options)
             tunnelOptions = options
+            #if os(iOS)
+                tailnetPlan = plan
+            #endif
             try reloadServiceLocked()
         }
     }
@@ -462,7 +492,17 @@ open class ExtensionProvider: NEPacketTunnelProvider {
         #endif
         do {
             let options = try ExtensionStartOptions.decode(messageData)
+            #if os(iOS)
+                if let id = options["refreshTailnetProfileID"] as? NSNumber {
+                    try await refreshTailnet(profileID: id.int64Value) { true }
+                    return nil
+                }
+                let plan = await TailnetRules.resolve((options["profileID"] as? NSNumber)?.int64Value)
+            #endif
             try await runOnServiceQueue { [self] in
+                #if os(iOS)
+                    tailnetPlan = plan
+                #endif
                 try applyStartOptions(options)
                 try persistStartOptions(options)
                 try reloadServiceLocked()

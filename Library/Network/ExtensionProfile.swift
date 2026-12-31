@@ -210,7 +210,16 @@ public class ExtensionProfile {
         if isMock {
             return
         }
-        let options = try await prepareStartOptions()
+        try await sendOptions(prepareStartOptions())
+    }
+
+    #if os(iOS)
+        func refreshTailnet(profileID: Int64) async throws {
+            try await sendOptions(["refreshTailnetProfileID": NSNumber(value: profileID)])
+        }
+    #endif
+
+    private func sendOptions(_ options: [String: NSObject]) async throws {
         let data = try ExtensionStartOptions.encode(options)
         guard let session = connection as? NETunnelProviderSession else {
             throw NSError(domain: "ExtensionStartOptions", code: -1, userInfo: [

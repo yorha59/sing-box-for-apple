@@ -155,6 +155,13 @@
                 }
                 provider.writeMessage("(profile-updater) profile \(profile.name) updated", level: .info)
             }
+            #if os(iOS)
+                if oldContent == remoteContent {
+                    try await provider.refreshTailnet(profileID: profileID) { [self] in
+                        isCurrent(generation)
+                    }
+                }
+            #endif
             try await ProfileManager.updateLastUpdated(profileID, Date())
         }
 

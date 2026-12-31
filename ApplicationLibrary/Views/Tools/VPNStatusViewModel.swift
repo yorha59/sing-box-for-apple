@@ -37,6 +37,8 @@ final class VPNStatusViewModel: BaseViewModel {
         return endpoint.protocolName
     }
 
+    var isSubscribed: Bool { handler != nil }
+
     func subscribe() {
         guard handler == nil else { return }
         let handler = StatusHandler(self)
