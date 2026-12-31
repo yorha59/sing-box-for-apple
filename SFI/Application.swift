@@ -1,17 +1,18 @@
 import ApplicationLibrary
 import Foundation
 import Library
+import Perception
 import SwiftUI
 
 @main
 struct Application: App {
     @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor private var appDelegate: ApplicationDelegate
-    @StateObject private var environments = ExtensionEnvironments()
-    @StateObject private var peerStore = TailscaleSSHPeerStore()
-    @StateObject private var tailscaleViewModel = TailscaleStatusViewModel()
-    @StateObject private var taildropSendManager = TaildropSendManager()
-    @StateObject private var taildropInbox = TaildropInboxViewModel()
+    @StateModel private var environments = ExtensionEnvironments()
+    @StateModel private var peerStore = TailscaleSSHPeerStore()
+    @StateModel private var tailscaleViewModel = TailscaleStatusViewModel()
+    @StateModel private var taildropSendManager = TaildropSendManager()
+    @StateModel private var taildropInbox = TaildropInboxViewModel()
 
     init() {
         Task { @MainActor in
@@ -23,11 +24,11 @@ struct Application: App {
         WindowGroup {
             MainView()
                 .tailscaleStatusSubscription(tailscaleViewModel, environments: environments, peerStore: peerStore)
-                .environmentObject(environments)
-                .environmentObject(peerStore)
-                .environmentObject(tailscaleViewModel)
-                .environmentObject(taildropSendManager)
-                .environmentObject(taildropInbox)
+                .environmentModel(environments)
+                .environmentModel(peerStore)
+                .environmentModel(tailscaleViewModel)
+                .environmentModel(taildropSendManager)
+                .environmentModel(taildropInbox)
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { ControlServer.shared.start(environments: environments) }
                     else if phase == .background { ControlServer.shared.enterBackground() }

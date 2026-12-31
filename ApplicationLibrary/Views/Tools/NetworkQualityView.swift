@@ -1,11 +1,12 @@
 import Libbox
 import Library
+import Perception
 import SwiftUI
 
 @MainActor
 public struct NetworkQualityView: View {
-    @EnvironmentObject private var environments: ExtensionEnvironments
-    @StateObject private var viewModel = NetworkQualityViewModel()
+    @EnvironmentModel private var environments: ExtensionEnvironments
+    @StateModel private var viewModel = NetworkQualityViewModel()
 
     public init() {}
 
@@ -52,6 +53,20 @@ public struct NetworkQualityView: View {
     }
 
     public var body: some View {
+        WithPerceptionTracking {
+            if viewModel.isLoadingPreferences {
+                ProgressView()
+                    .task {
+                        await viewModel.loadPreferences()
+                    }
+            } else {
+                form
+            }
+        }
+        .navigationTitle("Network Quality")
+    }
+
+    private var form: some View {
         FormView {
             Section("Configuration") {
                 #if os(tvOS)
@@ -121,10 +136,6 @@ public struct NetworkQualityView: View {
                     }
                 }
             }
-        }
-        .navigationTitle("Network Quality")
-        .task {
-            await viewModel.loadPreferences()
         }
         .alert($viewModel.alert)
         .onDisappear {

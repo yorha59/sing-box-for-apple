@@ -53,6 +53,12 @@ public enum ProfileManager {
         }
     }
 
+    public nonisolated static func updateLastUpdated(_ profileID: Int64, _ lastUpdated: Date) async throws {
+        _ = try await Database.sharedWriter.write { db in
+            try Profile.filter(id: profileID).updateAll(db, Column("lastUpdated").set(to: lastUpdated))
+        }
+    }
+
     public nonisolated static func update(_ profileList: [Profile]) async throws {
         // TODO: batch update
         try await Database.sharedWriter.write { db in
@@ -76,7 +82,11 @@ public enum ProfileManager {
 
     public nonisolated static func listAutoUpdateEnabled() async throws -> [Profile] {
         try await Database.sharedWriter.read { db in
-            try Profile.filter(Column("autoUpdate") == true).order(Column("order").asc).fetchAll(db)
+            try Profile
+                .filter(Column("type") == ProfileType.remote.rawValue)
+                .filter(Column("autoUpdate") == true)
+                .order(Column("order").asc)
+                .fetchAll(db)
         }
     }
 

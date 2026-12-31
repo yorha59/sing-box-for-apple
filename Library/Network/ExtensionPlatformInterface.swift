@@ -35,14 +35,34 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
 
         let prefs = tunnel.overridePreferences ?? ExtensionProvider.OverridePreferences()
         let autoRouteUseSubRangesByDefault = prefs.autoRouteUseSubRangesByDefault
-        let excludeAPNs = prefs.excludeAPNsRoute
+        let excludeAPNsRoute = prefs.excludeAPNsRoute
         let excludeDefaultRoute = prefs.excludeDefaultRoute
         let systemProxyEnabled = prefs.systemProxyEnabled
 
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        if options.getAutoRoute() {
-            settings.mtu = NSNumber(value: options.getMTU())
+        settings.mtu = NSNumber(value: options.getMTU())
 
+        var ipv4Address: [String] = []
+        var ipv4Mask: [String] = []
+        var ipv4AddressPrefixes: [LibboxRoutePrefix] = []
+        let ipv4AddressIterator = options.getInet4Address()!
+        while ipv4AddressIterator.hasNext() {
+            let ipv4Prefix = ipv4AddressIterator.next()!
+            ipv4Address.append(ipv4Prefix.address())
+            ipv4Mask.append(ipv4Prefix.mask())
+            ipv4AddressPrefixes.append(ipv4Prefix)
+        }
+
+        var ipv6Address: [String] = []
+        var ipv6Prefixes: [NSNumber] = []
+        let ipv6AddressIterator = options.getInet6Address()!
+        while ipv6AddressIterator.hasNext() {
+            let ipv6Prefix = ipv6AddressIterator.next()!
+            ipv6Address.append(ipv6Prefix.address())
+            ipv6Prefixes.append(NSNumber(value: ipv6Prefix.prefix()))
+        }
+
+        if options.getAutoRoute() {
             var dnsSettings: NEDNSSettings?
             if options.getDNSMode()!.value != LibboxDNSModeDisabled {
                 let dnsServerIterator = try options.getDNSServerAddress()
@@ -53,15 +73,6 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
                 if !dnsServers.isEmpty {
                     dnsSettings = NEDNSSettings(servers: dnsServers)
                 }
-            }
-
-            var ipv4Address: [String] = []
-            var ipv4Mask: [String] = []
-            let ipv4AddressIterator = options.getInet4Address()!
-            while ipv4AddressIterator.hasNext() {
-                let ipv4Prefix = ipv4AddressIterator.next()!
-                ipv4Address.append(ipv4Prefix.address())
-                ipv4Mask.append(ipv4Prefix.mask())
             }
 
             let ipv4Settings = NEIPv4Settings(addresses: ipv4Address, subnetMasks: ipv4Mask)
@@ -99,26 +110,36 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
                     ipv4ExcludeRoutes.append(NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "255.255.255.254"))
                 }
             }
-            if excludeAPNs, !ipv4Routes.isEmpty {
-                if !ipv4ExcludeRoutes.contains(where: { it in
-                    it.destinationAddress == "17.0.0.0" && it.destinationSubnetMask == "255.0.0.0"
-                }) {
-                    ipv4ExcludeRoutes.append(NEIPv4Route(destinationAddress: "17.0.0.0", subnetMask: "255.0.0.0"))
-                }
+            let hasDefaultRoute = ipv4Routes.contains(where: {
+                $0.destinationAddress == "0.0.0.0" && $0.destinationSubnetMask == "0.0.0.0"
+            })
+            let apnsRoute = NEIPv4Route(destinationAddress: "17.0.0.0", subnetMask: "255.0.0.0")
+            func isAPNsRoute(_ route: NEIPv4Route) -> Bool {
+                route.destinationAddress == apnsRoute.destinationAddress && route.destinationSubnetMask == apnsRoute.destinationSubnetMask
             }
+            if excludeAPNsRoute, !ipv4Routes.isEmpty, !ipv4ExcludeRoutes.contains(where: isAPNsRoute) {
+                ipv4ExcludeRoutes.append(apnsRoute)
+            }
+            #if os(iOS)
+                // On iOS 27.3, APNs can miss the tunnel with only the default route.
+                if #available(iOS 27.3, *), hasDefaultRoute, !ipv4Address.isEmpty,
+                   tunnel.protocolConfiguration.includeAllNetworks, !tunnel.protocolConfiguration.excludeAPNs,
+                   !ipv4Routes.contains(where: isAPNsRoute)
+                {
+                    let excluded = ipv4ExcludeRoutes.contains { route in
+                        let mask = inet_addr(route.destinationSubnetMask) & inet_addr(apnsRoute.destinationSubnetMask)
+                        return inet_addr(route.destinationAddress) & mask == inet_addr(apnsRoute.destinationAddress) & mask
+                    }
+                    if !excluded {
+                        ipv4Routes.append(apnsRoute)
+                    }
+                }
+            #endif
 
             ipv4Settings.includedRoutes = ipv4Routes
             ipv4Settings.excludedRoutes = ipv4ExcludeRoutes
             settings.ipv4Settings = ipv4Settings
 
-            var ipv6Address: [String] = []
-            var ipv6Prefixes: [NSNumber] = []
-            let ipv6AddressIterator = options.getInet6Address()!
-            while ipv6AddressIterator.hasNext() {
-                let ipv6Prefix = ipv6AddressIterator.next()!
-                ipv6Address.append(ipv6Prefix.address())
-                ipv6Prefixes.append(NSNumber(value: ipv6Prefix.prefix()))
-            }
             let ipv6Settings = NEIPv6Settings(addresses: ipv6Address, networkPrefixLengths: ipv6Prefixes)
             var ipv6Routes: [NEIPv6Route] = []
             var ipv6ExcludeRoutes: [NEIPv6Route] = []
@@ -160,14 +181,37 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
             ipv6Settings.excludedRoutes = ipv6ExcludeRoutes
             settings.ipv6Settings = ipv6Settings
 
-            let hasDefaultRoute = ipv4Routes.contains(where: {
-                $0.destinationAddress == "0.0.0.0" && $0.destinationSubnetMask == "0.0.0.0"
-            })
             if !hasDefaultRoute {
                 dnsSettings?.matchDomains = [""]
                 dnsSettings?.matchDomainsNoSearch = true
             }
             settings.dnsSettings = dnsSettings
+        } else {
+            if !ipv4Address.isEmpty {
+                let ipv4Settings = NEIPv4Settings(addresses: ipv4Address, subnetMasks: ipv4Mask)
+                var ipv4Routes: [NEIPv4Route] = []
+                for ipv4Prefix in ipv4AddressPrefixes where ipv4Prefix.prefix() < 32 {
+                    var address = in_addr()
+                    var mask = in_addr()
+                    if inet_pton(AF_INET, ipv4Prefix.address(), &address) == 1,
+                       inet_pton(AF_INET, ipv4Prefix.mask(), &mask) == 1
+                    {
+                        var maskedAddress = in_addr(s_addr: address.s_addr & mask.s_addr)
+                        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(INET_ADDRSTRLEN)) { buffer in
+                            if let baseAddress = buffer.baseAddress,
+                               inet_ntop(AF_INET, &maskedAddress, baseAddress, socklen_t(INET_ADDRSTRLEN)) != nil
+                            {
+                                ipv4Routes.append(NEIPv4Route(destinationAddress: String(cString: baseAddress), subnetMask: ipv4Prefix.mask()))
+                            }
+                        }
+                    }
+                }
+                ipv4Settings.includedRoutes = ipv4Routes
+                settings.ipv4Settings = ipv4Settings
+            }
+            if !ipv6Address.isEmpty {
+                settings.ipv6Settings = NEIPv6Settings(addresses: ipv6Address, networkPrefixLengths: ipv6Prefixes)
+            }
         }
 
         if options.isHTTPProxyEnabled() {
@@ -184,7 +228,7 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
             while bypassDomainIterator.hasNext() {
                 bypassDomains.append(bypassDomainIterator.next())
             }
-            if excludeAPNs {
+            if excludeAPNsRoute {
                 if !bypassDomains.contains(where: { it in
                     it == "push.apple.com"
                 }) {
@@ -716,7 +760,7 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
                 groups: groups
             )
 
-            let (fileHandle, handle) = try ShellHelperClient.shared.openShellSession(
+            return try ShellHelperClient.shared.openShellSession(
                 user: payload,
                 command: command,
                 environ: envStrings,
@@ -724,8 +768,6 @@ public class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoc
                 rows: rows,
                 cols: cols
             )
-
-            return RootHelperShellSession(fileHandle: fileHandle, handle: handle)
         #else
             throw NSError(domain: "ExtensionPlatformInterface", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: "SSH server is not supported",

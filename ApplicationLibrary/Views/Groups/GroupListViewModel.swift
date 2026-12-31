@@ -1,14 +1,16 @@
 import Libbox
 import Library
+import Perception
 import SwiftUI
 
 @MainActor
+@Perceptible
 public class GroupListViewModel: BaseViewModel {
-    @Published public var groups: [OutboundGroup] = []
-    @Published public var testingGroups: Set<String> = []
+    public var groups: [OutboundGroup] = []
+    public var testingGroups: Set<String> = []
 
-    private var pendingSelections: [String: String] = [:]
-    private var pendingExpands: [String: Bool] = [:]
+    @PerceptionIgnored private var pendingSelections: [String: String] = [:]
+    @PerceptionIgnored private var pendingExpands: [String: Bool] = [:]
 
     override public init() {
         super.init()
@@ -81,9 +83,9 @@ public class GroupListViewModel: BaseViewModel {
         }
     }
 
-    public func toggleExpand(groupTag: String) {
+    public func toggleExpand(groupTag: String, animated: Bool = true) {
         guard let index = groups.firstIndex(where: { $0.tag == groupTag }) else { return }
-        withAnimation(.easeInOut(duration: 0.25)) {
+        withAnimation(animated ? .easeInOut(duration: 0.25) : nil) {
             groups[index].isExpand.toggle()
         }
         let isExpand = groups[index].isExpand

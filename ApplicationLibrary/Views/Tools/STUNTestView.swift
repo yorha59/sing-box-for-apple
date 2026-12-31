@@ -1,11 +1,12 @@
 import Libbox
 import Library
+import Perception
 import SwiftUI
 
 @MainActor
 public struct STUNTestView: View {
-    @EnvironmentObject private var environments: ExtensionEnvironments
-    @StateObject private var viewModel = STUNTestViewModel()
+    @EnvironmentModel private var environments: ExtensionEnvironments
+    @StateModel private var viewModel = STUNTestViewModel()
 
     public init() {}
 
@@ -44,6 +45,20 @@ public struct STUNTestView: View {
     }
 
     public var body: some View {
+        WithPerceptionTracking {
+            if viewModel.isLoadingPreferences {
+                ProgressView()
+                    .task {
+                        await viewModel.loadPreferences()
+                    }
+            } else {
+                form
+            }
+        }
+        .navigationTitle("STUN Test")
+    }
+
+    private var form: some View {
         FormView {
             Section("Configuration") {
                 #if os(tvOS)
@@ -108,10 +123,6 @@ public struct STUNTestView: View {
                     }
                 }
             }
-        }
-        .navigationTitle("STUN Test")
-        .task {
-            await viewModel.loadPreferences()
         }
         .alert($viewModel.alert)
         .onDisappear {

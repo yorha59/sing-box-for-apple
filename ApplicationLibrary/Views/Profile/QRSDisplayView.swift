@@ -1,4 +1,5 @@
 import Foundation
+import Perception
 import QRCode
 import SwiftUI
 
@@ -27,19 +28,21 @@ public struct QRSDisplayView: View {
     public var body: some View {
         VStack(spacing: 16) {
             TimelineView(.periodic(from: .now, by: 1.0 / fps)) { context in
-                Group {
-                    if let image = generator?.currentImage {
-                        Image(decorative: image, scale: 1.0)
-                            .resizable()
-                            .interpolation(.none)
-                            .aspectRatio(1, contentMode: .fit)
-                    } else {
-                        ProgressView()
-                            .frame(width: 280, height: 280)
+                WithPerceptionTracking {
+                    Group {
+                        if let image = generator?.currentImage {
+                            Image(decorative: image, scale: 1.0)
+                                .resizable()
+                                .interpolation(.none)
+                                .aspectRatio(1, contentMode: .fit)
+                        } else {
+                            ProgressView()
+                                .frame(width: 280, height: 280)
+                        }
                     }
-                }
-                .onChange(of: context.date) { _ in
-                    generator?.advanceFrame()
+                    .onChange(of: context.date) { _ in
+                        generator?.advanceFrame()
+                    }
                 }
             }
 
@@ -98,6 +101,9 @@ public struct QRSDisplayView: View {
                     Slider(value: $sliceSize, in: 100 ... 1500, step: 100)
                 #endif
             }
+            #if os(tvOS)
+            .actionButtonStyle()
+            #endif
             .padding(.horizontal)
 
             HStack(spacing: 12) {
@@ -114,7 +120,9 @@ public struct QRSDisplayView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
+                #if !os(tvOS)
                 .buttonStyle(.bordered)
+                #endif
 
                 Button {
                     dismiss()
@@ -125,8 +133,13 @@ public struct QRSDisplayView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
+                #if !os(tvOS)
                 .buttonStyle(.borderedProminent)
+                #endif
             }
+            #if os(tvOS)
+            .actionButtonStyle()
+            #endif
             .padding(.horizontal)
         }
         #if os(macOS)

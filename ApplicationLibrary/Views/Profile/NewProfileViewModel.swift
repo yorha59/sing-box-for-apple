@@ -1,24 +1,26 @@
 import Foundation
 import Libbox
 import Library
+import Perception
 import SwiftUI
 
 @MainActor
+@Perceptible
 public final class NewProfileViewModel: BaseViewModel {
-    @Published public var isSaving = false
-    @Published public var createSucceeded = false
-    @Published public var profileName = ""
+    public var isSaving = false
+    public var createSucceeded = false
+    public var profileName = ""
     #if !os(tvOS)
-        @Published public var profileType = ProfileType.local
+        public var profileType = ProfileType.local
     #else
-        @Published public var profileType = ProfileType.remote
+        public var profileType = ProfileType.remote
     #endif
-    @Published public var fileImport = false
-    @Published public var fileURL: URL?
-    @Published public var remotePath = ""
-    @Published public var autoUpdate = true
-    @Published public var autoUpdateInterval: Int32 = 60
-    @Published public var pickerPresented = false
+    public var fileImport = false
+    public var fileURL: URL?
+    public var remotePath = ""
+    public var autoUpdate = true
+    public var autoUpdateInterval: Int32 = 60
+    public var pickerPresented = false
 
     public let isImport: Bool
 
@@ -167,24 +169,20 @@ public final class NewProfileViewModel: BaseViewModel {
 
         let uniqueProfileName = try await ProfileManager.uniqueName(profileName)
 
-        // Create Profile object - GRDB will set its ID after insertion
+        let isRemote = profileType == .remote
         let profile = Profile(
             name: uniqueProfileName,
             type: profileType,
             path: savePath,
             remoteURL: remoteURL,
-            autoUpdate: autoUpdate,
-            autoUpdateInterval: autoUpdateInterval,
+            autoUpdate: isRemote && autoUpdate,
+            autoUpdateInterval: isRemote ? autoUpdateInterval : 0,
             lastUpdated: lastUpdated
         )
         try await ProfileManager.create(profile)
 
         if profileType == .remote {
-            #if os(iOS) || os(tvOS)
-                try UIProfileUpdateTask.configure()
-            #else
-                try await ProfileUpdateTask.configure()
-            #endif
+            try await ProfileUpdateTask.configure()
         }
 
         // Return the profile object which now has its ID set by GRDB

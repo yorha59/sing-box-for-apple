@@ -2,7 +2,6 @@ import Library
 import SwiftUI
 
 public struct HTTPProxyCard: View {
-    @EnvironmentObject private var profile: ExtensionProfile
     @Binding private var systemProxyAvailable: Bool
     @Binding private var systemProxyEnabled: Bool
     private let onToggle: (Bool) async -> Void
@@ -18,21 +17,19 @@ public struct HTTPProxyCard: View {
     }
 
     public var body: some View {
-        DashboardCardView(title: "") {
-            HStack {
-                DashboardCardHeader(icon: "network", title: "System HTTP Proxy")
-                Spacer()
-                Toggle(isOn: $systemProxyEnabled) {}
-                    .labelsHidden()
-                #if os(macOS)
-                    .toggleStyle(.switch)
-                #endif
-                    .onChangeCompat(of: systemProxyEnabled) { newValue in
-                        Task {
-                            await onToggle(newValue)
-                        }
+        HStack {
+            DashboardCardHeader(icon: "network", title: "System HTTP Proxy")
+            Spacer()
+            Toggle(isOn: $systemProxyEnabled) {}
+                .labelsHidden()
+            #if os(macOS)
+                .toggleStyle(.switch)
+            #endif
+                .onChangeCompat(of: systemProxyEnabled) { newValue in
+                    Task {
+                        await onToggle(newValue)
                     }
-            }
+                }
         }
     }
 }

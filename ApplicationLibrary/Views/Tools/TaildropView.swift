@@ -1,12 +1,12 @@
 import Foundation
 import Libbox
 import Library
+import Perception
 import SwiftUI
 import UniformTypeIdentifiers
 
 #if os(iOS)
     import QuickLook
-    import UIKit
 #elseif os(macOS)
     import AppKit
 #endif
@@ -15,8 +15,8 @@ import UniformTypeIdentifiers
 
     @MainActor
     public struct TaildropView: View {
-        @EnvironmentObject private var inbox: TaildropInboxViewModel
-        @EnvironmentObject private var sendManager: TaildropSendManager
+        @EnvironmentModel private var inbox: TaildropInboxViewModel
+        @EnvironmentModel private var sendManager: TaildropSendManager
         @Environment(\.dismiss) private var dismiss
         @State private var alert: AlertState?
         @State private var preparingFile: String?
@@ -25,9 +25,10 @@ import UniformTypeIdentifiers
         @State private var exportFilename = ""
         @State private var exporterPresented = false
         @State private var exportedFile: URL?
-        @State private var previewItem: TaildropPreviewItem?
-        @State private var previewedFile: URL?
-        #if os(macOS)
+        #if os(iOS)
+            @State private var previewItem: URL?
+            @State private var previewedFile: URL?
+        #elseif os(macOS)
             @State private var sharePresented = false
             @State private var shareItemURL: URL?
         #endif
@@ -51,116 +52,115 @@ import UniformTypeIdentifiers
         }
 
         public var body: some View {
-            FormView {
-                if !sendingSessions.isEmpty {
-                    Section("Send") {
-                        ForEach(sendingSessions) { session in
-                            ForEach(session.files) { file in
+            WithPerceptionTracking {
+                @Bindable var inbox = inbox
+                FormView {
+                    if !sendingSessions.isEmpty {
+                        Section("Send") {
+                            ForEach(sendingSessions) { session in
+                                ForEach(session.files) { file in
+                                    TaildropTransferRow(
+                                        name: file.name,
+                                        peerLabel: Text("to \(session.peerName)"),
+                                        transferredBytes: file.sentBytes,
+                                        totalBytes: file.size,
+                                        finished: session.finished
+                                    ) {
+                                        sendManager.cancel(sessionID: session.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !inboxData.receiving.isEmpty {
+                        Section("Receive") {
+                            ForEach(inboxData.receiving) { file in
                                 TaildropTransferRow(
                                     name: file.name,
-                                    peerLabel: Text("to \(session.peerName)"),
-                                    transferredBytes: file.sentBytes,
-                                    totalBytes: file.size,
-                                    finished: session.finished
+                                    peerLabel: file.senderName.isEmpty ? nil : Text("from \(file.senderName)"),
+                                    transferredBytes: file.receivedBytes,
+                                    totalBytes: file.size
                                 ) {
-                                    sendManager.cancel(sessionID: session.id)
+                                    Task {
+                                        await inbox.cancelReceiving(endpointTag: endpointTag, senderID: file.senderID, name: file.name)
+                                    }
                                 }
                             }
                         }
                     }
+                    if !inboxData.files.isEmpty {
+                        Section("Files") {
+                            ForEach(inboxData.files) { file in
+                                fileRow(file)
+                            }
+                        }
+                    }
                 }
-                if !inboxData.receiving.isEmpty {
-                    Section("Receive") {
-                        ForEach(inboxData.receiving) { file in
-                            TaildropTransferRow(
-                                name: file.name,
-                                peerLabel: file.senderName.isEmpty ? nil : Text("from \(file.senderName)"),
-                                transferredBytes: file.receivedBytes,
-                                totalBytes: file.size
-                            ) {
+                .navigationTitle("Taildrop")
+                .toolbar {
+                    if !inboxData.files.isEmpty {
+                        Menu {
+                            Button(role: .destructive) {
                                 Task {
-                                    await inbox.cancelReceiving(endpointTag: endpointTag, senderID: file.senderID, name: file.name)
+                                    await inbox.deleteAll(endpointTag: endpointTag)
                                 }
-                            }
-                        }
-                    }
-                }
-                if !inboxData.files.isEmpty {
-                    Section("Files") {
-                        ForEach(inboxData.files) { file in
-                            fileRow(file)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Taildrop")
-            .toolbar {
-                if !inboxData.files.isEmpty {
-                    Menu {
-                        Button(role: .destructive) {
-                            Task {
-                                await inbox.deleteAll(endpointTag: endpointTag)
+                            } label: {
+                                Label("Delete All", systemImage: "trash.fill")
                             }
                         } label: {
-                            Label("Delete All", systemImage: "trash.fill")
+                            Label("Others", systemImage: "line.3.horizontal.circle")
                         }
-                    } label: {
-                        Label("Others", systemImage: "line.3.horizontal.circle")
                     }
                 }
-            }
-            .onAppear {
-                inbox.open(endpointTag: endpointTag)
-                presentNextFailedSession()
-            }
-            .onDisappear {
-                inbox.close(endpointTag: endpointTag)
-            }
-            .onChangeCompat(of: isEmptyPage) { isEmpty in
-                if isEmpty {
-                    dismiss()
-                }
-            }
-            .onChangeCompat(of: failedSessions.map(\.id)) { _ in
-                presentNextFailedSession()
-            }
-            .onChangeCompat(of: alert == nil) { alertDismissed in
-                if alertDismissed {
+                .onAppear {
+                    inbox.open(endpointTag: endpointTag)
                     presentNextFailedSession()
                 }
-            }
-            .alert($inbox.alert)
-            .fileExporter(
-                isPresented: $exporterPresented,
-                document: exportDocument,
-                contentType: .data,
-                defaultFilename: exportFilename
-            ) { result in
-                exportDocument = nil
-                let exported = exportedFile
-                exportedFile = nil
-                if let exported {
-                    Task { await TaildropInboxViewModel.removeTemporaryFile(exported) }
+                .onDisappear {
+                    inbox.close(endpointTag: endpointTag)
                 }
-                if case let .failure(error) = result {
-                    alert = AlertState(action: "save received file", error: error)
+                .onChangeCompat(of: isEmptyPage) { isEmpty in
+                    if isEmpty {
+                        dismiss()
+                    }
                 }
-            }
-            #if os(iOS)
-            .sheet(item: $previewItem, onDismiss: {
-                let previewed = previewedFile
-                previewedFile = nil
-                if let previewed {
+                .onChangeCompat(of: failedSessions.map(\.id)) { _ in
+                    presentNextFailedSession()
+                }
+                .onChangeCompat(of: alert == nil) { alertDismissed in
+                    if alertDismissed {
+                        presentNextFailedSession()
+                    }
+                }
+                .alert($inbox.alert)
+                .fileExporter(
+                    isPresented: $exporterPresented,
+                    document: exportDocument,
+                    contentType: .data,
+                    defaultFilename: exportFilename
+                ) { result in
+                    exportDocument = nil
+                    let exported = exportedFile
+                    exportedFile = nil
+                    if let exported {
+                        Task { await TaildropInboxViewModel.removeTemporaryFile(exported) }
+                    }
+                    if case let .failure(error) = result {
+                        alert = AlertState(action: "save received file", error: error)
+                    }
+                }
+                #if os(iOS)
+                .quickLookPreview($previewItem)
+                .onChangeCompat(of: previewItem) { item in
+                    guard item == nil, let previewed = previewedFile else { return }
+                    previewedFile = nil
                     Task { await TaildropInboxViewModel.removeTemporaryFile(previewed) }
                 }
-            }) { item in
-                TaildropQuickLookView(url: item.url)
-                    .ignoresSafeArea()
+                #elseif os(macOS)
+                .background(SharingServicePicker($sharePresented, $alert, $shareItemURL))
+                #endif
+                .alert($alert)
             }
-            #elseif os(macOS)
-            .background(SharingServicePicker($sharePresented, $alert, $shareItemURL))
-            #endif
-            .alert($alert)
         }
 
         private var failedSessions: [TaildropSendManager.SendingSession] {
@@ -168,8 +168,7 @@ import UniformTypeIdentifiers
         }
 
         private func presentNextFailedSession() {
-            guard alert == nil else { return }
-            guard let session = failedSessions.first, let message = session.errorMessage else { return }
+            guard alert == nil, let session = failedSessions.first, let message = session.errorMessage else { return }
             var state = AlertState(errorMessage: message)
             state.onDismiss = {
                 sendManager.cancel(sessionID: session.id)
@@ -278,7 +277,7 @@ import UniformTypeIdentifiers
                     case .open:
                         #if os(iOS)
                             previewedFile = url
-                            previewItem = TaildropPreviewItem(url: url)
+                            previewItem = url
                         #elseif os(macOS)
                             NSWorkspace.shared.open(url)
                         #endif
@@ -358,14 +357,6 @@ import UniformTypeIdentifiers
         }
     }
 
-    private struct TaildropPreviewItem: Identifiable {
-        let url: URL
-
-        var id: String {
-            url.path
-        }
-    }
-
     private struct TaildropFileDocument: FileDocument {
         static var readableContentTypes: [UTType] {
             [.data]
@@ -390,39 +381,5 @@ import UniformTypeIdentifiers
             try FileWrapper(url: url)
         }
     }
-
-    #if os(iOS)
-        private struct TaildropQuickLookView: UIViewControllerRepresentable {
-            let url: URL
-
-            func makeUIViewController(context: Context) -> QLPreviewController {
-                let controller = QLPreviewController()
-                controller.dataSource = context.coordinator
-                return controller
-            }
-
-            func updateUIViewController(_: QLPreviewController, context _: Context) {}
-
-            func makeCoordinator() -> Coordinator {
-                Coordinator(url: url)
-            }
-
-            final class Coordinator: NSObject, QLPreviewControllerDataSource {
-                private let url: URL
-
-                init(url: URL) {
-                    self.url = url
-                }
-
-                func numberOfPreviewItems(in _: QLPreviewController) -> Int {
-                    1
-                }
-
-                func previewController(_: QLPreviewController, previewItemAt _: Int) -> QLPreviewItem {
-                    url as NSURL
-                }
-            }
-        }
-    #endif
 
 #endif

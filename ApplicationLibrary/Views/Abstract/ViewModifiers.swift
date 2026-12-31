@@ -45,6 +45,7 @@ private struct PlatformSheetModifier<SheetContent: View>: ViewModifier {
                 NavigationStackCompat {
                     self.content()
                 }
+                .environment(\.tabBottomInset, 0)
             }
         #elseif os(macOS)
             content.sheet(isPresented: $isPresented, onDismiss: onDismiss) {
@@ -75,6 +76,7 @@ private struct PlatformSheetItemModifier<Item: Identifiable, SheetContent: View>
                 NavigationStackCompat {
                     self.content(item)
                 }
+                .environment(\.tabBottomInset, 0)
             }
         #elseif os(macOS)
             content.sheet(item: $item, onDismiss: onDismiss) { item in
@@ -135,6 +137,31 @@ public extension View {
     }
 }
 
+#if !os(macOS)
+    struct FormCardBackground: View {
+        #if os(tvOS)
+            private static let configuration: UIBackgroundConfiguration = {
+                if #available(tvOS 18.0, *) {
+                    let traits = UITraitCollection { $0.listEnvironment = .grouped }
+                    return .listCell().updated(for: UICellConfigurationState(traitCollection: traits))
+                } else {
+                    return .listGroupedCell()
+                }
+            }()
+        #endif
+
+        var body: some View {
+            #if os(tvOS)
+                RoundedRectangle(cornerRadius: Self.configuration.cornerRadius)
+                    .fill(Color(uiColor: Self.configuration.resolvedBackgroundColor(for: .clear)))
+            #else
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            #endif
+        }
+    }
+#endif
+
 #if os(tvOS)
     /// The frame has to be applied to the label rather than to the button: the focus engine
     /// takes each button's focus region from the button's own layout frame, so sizing from the
@@ -144,7 +171,7 @@ public extension View {
 
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
-                .frame(width: 70, height: 48)
+                .frame(minWidth: 70, minHeight: 48)
                 .contentShape(Rectangle())
                 .foregroundStyle(isFocused ? AnyShapeStyle(.black) : AnyShapeStyle(.primary))
                 .background(isFocused ? Color.white : Color.secondary.opacity(0.1))

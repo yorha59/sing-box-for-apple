@@ -127,7 +127,7 @@
           if !existingFile { try? FileManager.default.removeItem(at: destination) }
           throw error
         }
-        try UIProfileUpdateTask.configure()
+        try await ProfileUpdateTask.configure()
         environments.profileUpdate.send()
         return profileInfo(profile)
       }
@@ -183,7 +183,7 @@
           profile.order = UInt32(order)
         }
         try await ProfileManager.update(profile)
-        try UIProfileUpdateTask.configure()
+        try await ProfileUpdateTask.configure()
         environments.profileUpdate.send()
         return profileInfo(profile)
       }

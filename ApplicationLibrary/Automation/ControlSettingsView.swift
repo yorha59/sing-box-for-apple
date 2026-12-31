@@ -1,18 +1,23 @@
 #if os(iOS)
   import SwiftUI
   import Library
+  import Perception
 
   struct ControlSettingsView: View {
     @ObservedObject private var server = ControlServer.shared
     @State private var confirmReset = false
-    @EnvironmentObject private var tailscale: TailscaleStatusViewModel
-    @EnvironmentObject private var environments: ExtensionEnvironments
+    @EnvironmentModel private var tailscale: TailscaleStatusViewModel
+    @EnvironmentModel private var environments: ExtensionEnvironments
     @State private var tailnetPort: Int?
     @State private var preferenceError: String?
     @State private var saving = false
     @State private var copied = false
 
     var body: some View {
+      WithPerceptionTracking { settingsForm }
+    }
+
+    private var settingsForm: some View {
       Form {
         Section {
           Toggle(

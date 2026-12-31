@@ -1,7 +1,10 @@
 import Library
+import Perception
 import SwiftUI
 
 enum GroupsLayout {
+    static let itemSpacing: CGFloat = 10
+
     #if os(tvOS)
         static let dotSize: CGFloat = 33
         static let dotSpacing: CGFloat = 12
@@ -19,12 +22,15 @@ enum GroupsLayout {
 
 @MainActor
 public struct GroupHeaderView: View {
-    @EnvironmentObject private var listViewModel: GroupListViewModel
+    @EnvironmentModel private var listViewModel: GroupListViewModel
 
     private let group: OutboundGroup
+    private let scrollProxy: ScrollViewProxy?
+    @State private var isPinned = false
 
-    public init(group: OutboundGroup) {
+    public init(group: OutboundGroup, scrollProxy: ScrollViewProxy? = nil) {
         self.group = group
+        self.scrollProxy = scrollProxy
     }
 
     private var isTesting: Bool {
@@ -32,70 +38,92 @@ public struct GroupHeaderView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
-            Text(group.tag)
-                .font(.headline)
-            Text(group.displayType)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text(verbatim: "\(group.items.count)")
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-                .background(Color.urlTestNeutral)
-                .clipShape(Capsule())
-            HStack(spacing: 12) {
-                Button {
-                    listViewModel.performGroupURLTest(group.tag)
-                } label: {
-                    Group {
-                        if isTesting {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "bolt.fill")
+        WithPerceptionTracking {
+            HStack(spacing: 8) {
+                Text(group.tag)
+                    .font(.headline)
+                Text(group.displayType)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(verbatim: "\(group.items.count)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+                    .background(Color.urlTestNeutral)
+                    .clipShape(Capsule())
+                HStack(spacing: 12) {
+                    Button {
+                        listViewModel.performGroupURLTest(group.tag)
+                    } label: {
+                        Group {
+                            if isTesting {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "bolt.fill")
+                            }
                         }
-                    }
-                    .frame(minWidth: 28, minHeight: 28)
-                    .contentShape(Rectangle())
-                }
-                .disabled(isTesting)
-                #if os(macOS) || os(tvOS)
-                    .buttonStyle(.plain)
-                #else
-                    .buttonStyle(.borderless)
-                #endif
-                Button {
-                    listViewModel.toggleExpand(groupTag: group.tag)
-                } label: {
-                    Image(systemName: group.isExpand ? "chevron.up" : "chevron.down")
                         .frame(minWidth: 28, minHeight: 28)
                         .contentShape(Rectangle())
+                    }
+                    .disabled(isTesting)
+                    Button {
+                        toggleExpand()
+                    } label: {
+                        Image(systemName: group.isExpand ? "chevron.up" : "chevron.down")
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
+                    }
                 }
-                #if os(macOS) || os(tvOS)
+                #if os(tvOS)
+                .actionButtonStyle()
+                #elseif os(macOS)
                 .buttonStyle(.plain)
                 #else
                 .buttonStyle(.borderless)
                 #endif
+                .padding(.leading, 12)
             }
-            .padding(.leading, 12)
+            #if os(iOS)
+            .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 8))
+            #endif
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if !os(tvOS)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toggleExpand()
+                }
+            #endif
+            #if os(iOS)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(GroupCardShape(corners: [.topLeft, .topRight]))
+            .onChangeCompat(of: group.isExpand) { expanded in
+                if !expanded, isPinned {
+                    scrollProxy?.scrollTo(group.tag, anchor: .top)
+                }
+            }
+            .background {
+                GeometryReader { geometry in
+                    let pinned = geometry.frame(in: .named(GroupListView.Space.list)).minY <= 0
+                    Color.clear
+                        .onAppear { isPinned = pinned }
+                        .onChangeCompat(of: pinned) { isPinned = $0 }
+                }
+            }
+            #endif
         }
-        .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 8))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        #if !os(tvOS)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                listViewModel.toggleExpand(groupTag: group.tag)
-            }
-        #endif
-            .cardSegment(top: true, bottom: false)
+    }
+
+    private func toggleExpand() {
+        let collapsePinned = group.isExpand && isPinned
+        listViewModel.toggleExpand(groupTag: group.tag, animated: !collapsePinned)
     }
 }
 
 @MainActor
 public struct GroupContentView: View {
-    @EnvironmentObject private var listViewModel: GroupListViewModel
+    @EnvironmentModel private var listViewModel: GroupListViewModel
 
     private let group: OutboundGroup
 
@@ -108,7 +136,7 @@ public struct GroupContentView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if group.isExpand {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: GroupsLayout.itemMinWidth), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: itemColumns, spacing: GroupsLayout.itemSpacing) {
                     ForEach(group.items, id: \.tag) { item in
                         GroupItemView(
                             groupTag: group.tag,
@@ -118,6 +146,15 @@ public struct GroupContentView: View {
                         )
                     }
                 }
+                #if os(macOS)
+                .mask {
+                    GeometryReader { geometry in
+                        let headerHeight = geometry.frame(in: .named(GroupListView.Space.group)).minY
+                        let top = geometry.frame(in: .named(GroupListView.Space.list)).minY
+                        Rectangle().offset(y: max(0, headerHeight - top))
+                    }
+                }
+                #endif
             } else {
                 dotGrid
                 #if !os(tvOS)
@@ -128,9 +165,34 @@ public struct GroupContentView: View {
                 #endif
             }
         }
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear {
+                        contentWidth = geometry.size.width
+                    }
+                    .onChangeCompat(of: geometry.size.width) { newValue in
+                        contentWidth = newValue
+                    }
+            }
+        }
+        #if os(iOS)
         .padding(EdgeInsets(top: 2, leading: 16, bottom: 14, trailing: 16))
+        #endif
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSegment(top: false, bottom: true)
+        #if os(iOS)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(GroupCardShape(corners: [.bottomLeft, .bottomRight]))
+        #endif
+    }
+
+    private var itemColumns: [GridItem] {
+        #if os(iOS)
+            if contentWidth < GroupsLayout.itemMinWidth * 2 + GroupsLayout.itemSpacing {
+                return Array(repeating: GridItem(.flexible(), spacing: GroupsLayout.itemSpacing), count: 2)
+            }
+        #endif
+        return [GridItem(.adaptive(minimum: GroupsLayout.itemMinWidth), spacing: GroupsLayout.itemSpacing)]
     }
 
     private var dotGrid: some View {
@@ -163,95 +225,15 @@ public struct GroupContentView: View {
         }
         .frame(height: contentWidth > 0 ? height : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear {
-                        contentWidth = geometry.size.width
-                    }
-                    .onChangeCompat(of: geometry.size.width) { newValue in
-                        contentWidth = newValue
-                    }
-            }
+    }
+}
+
+#if os(iOS)
+    private struct GroupCardShape: Shape {
+        let corners: UIRectCorner
+
+        func path(in rect: CGRect) -> Path {
+            Path(UIBezierPath(roundedRect: rect, byRoundingCorners: corners, cornerRadii: CGSize(width: 16, height: 16)).cgPath)
         }
     }
-}
-
-struct CardSegmentShape: Shape {
-    let topRadius: CGFloat
-    let bottomRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + topRadius))
-        path.addArc(
-            center: CGPoint(x: rect.minX + topRadius, y: rect.minY + topRadius),
-            radius: topRadius,
-            startAngle: .degrees(180),
-            endAngle: .degrees(270),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: rect.maxX - topRadius, y: rect.minY))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - topRadius, y: rect.minY + topRadius),
-            radius: topRadius,
-            startAngle: .degrees(270),
-            endAngle: .degrees(0),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRadius))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY - bottomRadius),
-            radius: bottomRadius,
-            startAngle: .degrees(0),
-            endAngle: .degrees(90),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY))
-        path.addArc(
-            center: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY - bottomRadius),
-            radius: bottomRadius,
-            startAngle: .degrees(90),
-            endAngle: .degrees(180),
-            clockwise: false
-        )
-        path.closeSubpath()
-        return path
-    }
-}
-
-extension View {
-    func cardSegment(top: Bool, bottom: Bool) -> some View {
-        modifier(CardSegmentModifier(
-            shape: CardSegmentShape(topRadius: top ? 16 : 0, bottomRadius: bottom ? 16 : 0)
-        ))
-    }
-}
-
-private struct CardSegmentModifier: ViewModifier {
-    let shape: CardSegmentShape
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(backgroundColor)
-            .clipShape(shape)
-    }
-
-    private var backgroundColor: Color {
-        #if os(iOS)
-            return Color(uiColor: .secondarySystemGroupedBackground)
-        #elseif os(macOS)
-            return Color(nsColor: .textBackgroundColor)
-        #elseif os(tvOS)
-            switch colorScheme {
-            case .dark:
-                return Color(uiColor: .black)
-            default:
-                return Color(uiColor: .white)
-            }
-        #else
-            return Color.clear
-        #endif
-    }
-}
+#endif

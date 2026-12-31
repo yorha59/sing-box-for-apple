@@ -6,7 +6,7 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @EnvironmentObject private var environments: ExtensionEnvironments
+    @EnvironmentModel private var environments: ExtensionEnvironments
     @State private var selection: NavigationPage = {
         if Variant.screenshotMode,
            let pageValue = ProcessInfo.processInfo.environment["SCREENSHOT_PAGE"],
@@ -21,23 +21,23 @@ struct MainView: View {
     @State private var importRemoteProfile: LibboxImportRemoteProfile?
 
     var body: some View {
-        TabView(selection: $selection) {
-            ForEach(NavigationPage.allCases, id: \.self) { page in
-                NavigationStackCompat {
+        NavigationStackCompat {
+            TabView(selection: $selection) {
+                ForEach(NavigationPage.allCases, id: \.self) { page in
                     page.contentView
                         .focusSection()
-                }
-                .tag(page)
-                .tabItem {
-                    if page == .tools, environments.totalUnreadReportCount > 0 {
-                        Label {
-                            Text(verbatim: "\(page.title) (\(environments.totalUnreadReportCount))")
-                        } icon: {
-                            Image(systemName: "terminal.fill")
+                        .tag(page)
+                        .tabItem {
+                            if page == .tools, environments.totalUnreadReportCount > 0 {
+                                Label {
+                                    Text(verbatim: "\(page.title) (\(environments.totalUnreadReportCount))")
+                                } icon: {
+                                    Image(systemName: "terminal.fill")
+                                }
+                            } else {
+                                page.label
+                            }
                         }
-                    } else {
-                        page.label
-                    }
                 }
             }
         }

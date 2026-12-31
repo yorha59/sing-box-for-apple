@@ -273,7 +273,7 @@ extension RootHelperService: RootHelperProtocol {
         LibboxTriggerGoPanic()
     }
 
-    func installUpdatePackage(pkgPath: String, reply: @escaping (NSError?) -> Void) {
+    func installUpdatePackage(package: FileHandle, reply: @escaping (NSError?) -> Void) {
         updateLock.lock()
         if updateInProgress {
             updateLock.unlock()
@@ -293,7 +293,7 @@ extension RootHelperService: RootHelperProtocol {
                 }
             }
             do {
-                try UpdateInstaller.install(pkgPath: pkgPath)
+                try UpdateInstaller.install(package: package)
                 reply(nil)
             } catch {
                 logger.error("installUpdatePackage: \(error.localizedDescription, privacy: .public)")
@@ -371,16 +371,16 @@ extension RootHelperService: RootHelperProtocol {
         term: String,
         rows: Int32,
         cols: Int32,
-        reply: @escaping (FileHandle?, String?, NSError?) -> Void
+        replyWithHandles reply: @escaping (FileHandle?, FileHandle?, String?, NSError?) -> Void
     ) {
         guard let currentConnection = NSXPCConnection.current() else {
-            reply(nil, nil, NSError(domain: "RootHelper", code: -1, userInfo: [
+            reply(nil, nil, nil, NSError(domain: "RootHelper", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: "no current XPC connection",
             ]))
             return
         }
         do {
-            let (fileHandle, handle) = try shellSessionManager.open(
+            let session = try shellSessionManager.open(
                 owner: ObjectIdentifier(currentConnection),
                 user: user,
                 command: command,
@@ -389,10 +389,10 @@ extension RootHelperService: RootHelperProtocol {
                 rows: rows,
                 cols: cols
             )
-            reply(fileHandle, handle, nil)
+            reply(session.fileHandle, session.stderrHandle, session.handle, nil)
         } catch {
             logger.error("openShellSession: \(error.localizedDescription)")
-            reply(nil, nil, error as NSError)
+            reply(nil, nil, nil, error as NSError)
         }
     }
 
